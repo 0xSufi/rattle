@@ -295,6 +295,13 @@ impl<T, E> Result<T, E> {
     #[inline]
     pub fn inspect_err<F: FnOnce(&E) + Drop>(self, f: F) -> Result<T, E>
         requires { (error : E) (_ : self ≡ Err error) → F-FnOnce.pre f (record { now = error }) }
+        ensures same { result ≡ self }
+        ensures calls {
+            elim self [
+                | Ok _ ↦ F-Drop.dropped f
+                | Err error ↦ F-FnOnce.post f (record { now = error }) tt
+            ]
+        }
     {
         if let Err(error) = &self {
             f(error);

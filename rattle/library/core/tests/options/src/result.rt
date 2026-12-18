@@ -122,6 +122,12 @@ fn inspect(item: Result<u8, u8>) -> Result<u8, u8>
     item.inspect(|_n: &u8| {})
 }
 
+fn inspect_err(item: Result<u8, u8>) -> Result<u8, u8>
+    ensures { result ≡ item }
+{
+    item.inspect_err(|_n: &u8| {})
+}
+
 fn and(item: Result<u8, u8>, other: Result<bool, u8>) -> Result<bool, u8>
     ensures { result ≡ elim item [ Ok _ ↦ other | Err n ↦ Err n ] }
 {
