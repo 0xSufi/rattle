@@ -1,0 +1,3 @@
+# The findings of the kernel fuzzer that are known and not yet resolved (docs/kernel-fuzz.md).
+# A line is the SHA-256 of a text without the comments above its first declaration, then what the finding is.
+# A text is left out of a run's count of findings by its hash alone, never by its class, and the run says how many were.

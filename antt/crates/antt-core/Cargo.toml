@@ -29,5 +29,11 @@ path = "tests/core/main.rs"
 name = "antt_core_with_elab"
 path = "tests/with_elab/main.rs"
 
+# a program of its own, not a libtest harness: it runs the two kernels on mutants of core texts, in processes that it starts and may have to end (tests/kernel_fuzz/main.rs, docs/kernel-fuzz.md)
+[[test]]
+name = "antt_core_kernel_fuzz"
+path = "tests/kernel_fuzz/main.rs"
+harness = false
+
 [lints]
 workspace = true
