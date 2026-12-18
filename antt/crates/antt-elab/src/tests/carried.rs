@@ -939,10 +939,6 @@ fn a_part_brings_what_an_axioms_statement_leaves_to_antt() {
     let c = step(&room, "Cc", &["Cc.Top"], handed, &["Bb"]);
     AN_ENTRY.set(None);
     ACCEPTS.set(&[]);
-    eprintln!(
-        "TEMPORARY: reported {:?}",
-        c.module("Aa.Ax").map(|m| (m.src.len(), m.decls.len()))
-    );
     // (the lowest module has come as a part, which has no text)
     assert!(
         c.module("Aa.Ax").is_none_or(|m| m.src.is_empty()),
