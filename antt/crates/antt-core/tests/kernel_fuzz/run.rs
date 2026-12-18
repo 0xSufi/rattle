@@ -319,6 +319,9 @@ pub struct Counts {
     pub ends_not_seen_again: u64,
     /// a worker ended while it did nothing that this program can name
     pub worker_faults: u64,
+    /// each text over which a kernel had to be ended, and which kernel: a mutant by its number, so that it can be
+    /// made and asked about again, or a file of the corpus as it stands
+    pub ended: Vec<String>,
 }
 
 impl Counts {
@@ -358,6 +361,7 @@ impl Counts {
         self.mutator_faults += other.mutator_faults;
         self.ends_not_seen_again += other.ends_not_seen_again;
         self.worker_faults += other.worker_faults;
+        self.ended.extend(other.ended);
     }
 }
 
@@ -592,6 +596,11 @@ impl Job<'_> {
             hash: String::new(),
         };
         if timed_out {
+            let what = match id.strip_prefix('b') {
+                Some(file) => format!("corpus file {file} as it stands"),
+                None => format!("mutant {id}"),
+            };
+            (self.counts.ended).push(format!("{what} ({})", which.name()));
             // (what the other kernel says is not known: it was not asked yet, or its answer went with the worker)
             match which {
                 Which::Judge => answer.judge = Verdict::timeout(),

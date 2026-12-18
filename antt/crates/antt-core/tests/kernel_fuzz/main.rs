@@ -327,6 +327,16 @@ fn report(config: &Config, counts: &Counts, took: Duration) {
             false => listed(&counts.limits),
         }
     );
+    if !counts.ended.is_empty() {
+        let mut ended = counts.ended.clone();
+        ended.sort();
+        let more = match ended.len() > 30 {
+            true => format!(", and {} more", ended.len() - 30),
+            false => String::new(),
+        };
+        ended.truncate(30);
+        println!("a kernel had to be ended over: {}{more}", ended.join(", "));
+    }
     println!("what judge said: {}", listed(&counts.kinds[0]));
     println!("what proved said: {}", listed(&counts.kinds[1]));
     println!("mutations (made, reached a kernel, changed the answer of the file):");
