@@ -1,0 +1,32 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes a word to the static that `PLACE` names. `protection.sh` puts each number there in turn.
+
+use core::hint::black_box;
+use core::sync::atomic::AtomicU64;
+
+const PLACE: u8 = 0;
+
+/// A variable.
+static COUNTER: AtomicU64 = AtomicU64::new(3);
+
+/// A constant with no pointers.
+static PLAIN: u64 = 5;
+
+/// A constant that holds a pointer, which the runtime fills in before `main`.
+static HOLDER: &u64 = &PLAIN;
+
+#[inline(never)]
+fn poke(address: usize) {
+    unsafe { (black_box(address) as *mut u64).write(1) }
+}
+
+fn main() -> u8 {
+    match PLACE {
+        0 => poke(&COUNTER as *const AtomicU64 as usize),
+        1 => poke(&PLAIN as *const u64 as usize),
+        _ => poke(&HOLDER as *const &u64 as usize),
+    }
+    0
+}

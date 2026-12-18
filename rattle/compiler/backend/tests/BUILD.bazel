@@ -21,3 +21,15 @@ logic_test(
     ],
     program = "declared.sh",
 )
+
+logic_test(
+    name = "protection_test",
+    size = "small",
+    compiler = "//bazel:rattle",
+    data = [
+        "protection.rt",
+        "//library/core:core_files",
+    ],
+    program = "protection.sh",
+    tags = ["runs_program"],
+)
