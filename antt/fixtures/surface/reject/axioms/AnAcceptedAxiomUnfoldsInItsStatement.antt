@@ -1,0 +1,17 @@
+-- expect: reject [AxiomNotAccepted] opened
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- message: antt fills in the constant of an `unfold … in`
+-- message: state it with no `unfold … in`
+-- An axiom is accepted by its name, and what antt fills in can differ from one run to another, so a check accepts no axiom whose statement
+-- leaves a part to antt (docs/surface-syntax.md §2.2). The project file names `opened`, whose statement stands under an `unfold … in`, for which antt makes a constant of its
+-- own. The twin that is written out is in
+-- accept/axioms/AnAcceptedAxiomIsWrittenOutInFull.antt.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+Shut : Type 0
+Shut = ℕ
+
+axiom opened : unfold Shut in Id Shut zero zero

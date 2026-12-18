@@ -1271,3 +1271,394 @@ fn a_list_is_named_for_each_module() {
     assert_eq!([on("Low", "p"), on("Top", "b")], [["a", ""], ["Low.a", ""]]);
     assert_eq!([on("Low", "q"), on("Low", "r")], [["", "hole"]; 2]);
 }
+
+// ------------------------------------------------------------------------------------------------ an accepted axiom is written out
+
+/// Axioms whose statements leave a part to antt, one for each kind of part that a text is known to draw, and beside each a twin that writes the part out. `leveled`
+/// leaves out a level argument alone, which is no such part.
+const PARTS: &str = "abbrev keep : {A : Type 0} → A → A\nkeep a = a\n\n\
+    axiom same : Id ℕ (keep zero) zero\n\n\
+    axiom same' : Id ℕ (keep {A = ℕ} zero) zero\n\n\
+    record Tagged (A : Type 0) : Type 0 where\n  tag : ℕ\n\n\
+    abbrev tag_of : (A : Type 0) ⦃t : Tagged A⦄ → ℕ\ntag_of A ⦃t⦄ = t.tag\n\n\
+    instance abbrev nat : Tagged ℕ\nnat = record { tag = zero }\n\n\
+    axiom tagged : Id ℕ (tag_of ℕ) zero\n\n\
+    axiom tagged' : Id ℕ (tag_of ℕ ⦃t = nat⦄) zero\n\n\
+    infixl 6 ◌+◌\nabbrev ◌+◌ : ℕ → ℕ → ℕ\nzero + n = n\nsuc m + n = suc (m + n)\n\n\
+    abbrev +-zero : (n : ℕ) → Path ℕ (n + zero) n\n+-zero zero = λ _. zero\n+-zero (suc n) = λ i. suc (+-zero n i)\n\n\
+    abbrev hold : (n : ℕ) → Path ℕ (n + zero) n → ℕ\nhold n p = n\n\n\
+    axiom by-simp : (k : ℕ) → Id ℕ (hold k (simp +-zero (λ _. k))) k\n\n\
+    axiom by-simp' : (k : ℕ) → Id ℕ (hold k (+-zero k)) k\n\n\
+    Shut : Type 0\nShut = ℕ\n\n\
+    axiom opened : unfold Shut in Id Shut zero zero\n\n\
+    abbrev Open : Type 0\nOpen = ℕ\n\n\
+    axiom opened' : Id Open zero zero\n\n\
+    axiom blank : Id _ zero zero\n\n\
+    axiom blank' : Id ℕ zero zero\n\n\
+    abbrev pick {ℓ} : (A : Type ℓ) → A → A\npick A a = a\n\n\
+    axiom leveled : Id ℕ (pick ℕ zero) zero\n\n\
+    mod _ {B : Type 0} (c : B) (b : Id B (keep c) c) where\n  axiom in-block : B\n";
+
+/// Each of [`PARTS`] that leaves a part to antt: its name, the kind of the part, and the text with which the part begins.
+fn left_out() -> [(&'static str, crate::report::FilledIn, &'static str); 6] {
+    use crate::report::FilledIn;
+    [
+        ("same", FilledIn::ImplicitArgument, "keep zero"),
+        ("tagged", FilledIn::Instance, "tag_of ℕ"),
+        ("by-simp", FilledIn::TacticCall, "simp +-zero"),
+        ("opened", FilledIn::UnfoldIn, "unfold Shut in"),
+        ("blank", FilledIn::Blank, "_ zero"),
+        // (in a parameter of the block, which stands outside the axiom's own text: told at the axiom's name)
+        ("in-block", FilledIn::ImplicitArgument, "in-block : B"),
+    ]
+}
+
+const WRITTEN_OUT: [&str; 6] = [
+    "same'", "tagged'", "by-simp'", "opened'", "blank'", "leveled",
+];
+
+fn check_accepting(src: &str, accepted: &[&str]) -> Checked {
+    let src = format!("{NAT}{src}");
+    // (a text that is checked alone is the module `scratch.T`)
+    let axioms = AcceptedAxioms::Only(accepted.iter().map(|a| format!("scratch.T.{a}")).collect());
+    antt_terms::with_large_stack(move |stack| {
+        check_file_with(
+            &src,
+            CheckOptions {
+                axioms,
+                ..CheckOptions::on(stack)
+            },
+        )
+    })
+}
+
+/// In every run, whatever it accepts: an axiom whose statement leaves a part to antt has a note of the kind at the first such part, by which its row says which
+/// kind of part it is; and an axiom that is written out has none. Each is an axiom all the same. A level argument that is left out draws no note.
+#[test]
+fn a_part_of_an_axioms_statement_that_antt_fills_in_is_noted_on_its_row() {
+    use crate::report::NoteKind;
+    let c = check(PARTS);
+    let src = format!("{NAT}{PARTS}");
+    for (name, what, begins) in left_out() {
+        let d = decl(&c, name);
+        assert_eq!(d.status, Status::Axiom, "{name}: {:?}", d.errors);
+        let parts = d.filled_in();
+        assert_eq!(parts.len(), 1, "{name}: {parts:?}");
+        assert_eq!(parts[0].what, what, "{name}");
+        let at = &src[parts[0].at.start as usize..];
+        assert!(at.starts_with(begins), "{name}: it stands at `{at:.20}`");
+        let noted: Vec<_> = (d.noted.iter())
+            .filter(|note| note.kind == NoteKind::AxiomStatementFilledIn)
+            .collect();
+        assert_eq!(noted.len(), 1, "{name}");
+        assert_eq!(
+            crate::report::note_kind(&noted[0].words()),
+            Some("axiom-statement-is-filled-in")
+        );
+        assert_eq!(noted[0].words(), crate::report::axiom_filled_in_note(what));
+    }
+    for name in WRITTEN_OUT {
+        let d = decl(&c, name);
+        assert_eq!(d.status, Status::Axiom, "{name}: {:?}", d.errors);
+        assert!(d.filled_in().is_empty(), "{name}: {:?}", d.notes);
+        assert!(d.notes.is_empty(), "{name}: {:?}", d.notes);
+    }
+    assert_eq!(c.verdict(), Verdict::AcceptedWithAxioms);
+    // what is no axiom has no such note, however much antt fills in
+    let c = check(
+        "abbrev keep : {A : Type 0} → A → A\nkeep a = a\n\nplain : Id _ (keep zero) zero\nplain = refl\n",
+    );
+    let plain = decl(&c, "plain");
+    assert_eq!(plain.status, Status::Admitted, "{:?}", plain.errors);
+    assert!(plain.filled_in().is_empty() && plain.notes.is_empty());
+}
+
+/// THE RULE. A check that names an axiom does not accept it while antt fills in a part of its statement: the verdict is the one of an axiom that is not
+/// named, and the refusal says which part, where, and how to write it out. The twin that is written out is accepted by its name. And what a run accepts
+/// moves nothing else: every declaration has the same status and the same notes whether the axioms are named or not.
+#[test]
+fn a_named_axiom_is_accepted_only_if_its_statement_is_written_out() {
+    let src = format!("{NAT}{PARTS}");
+    let rows = |c: &Checked| -> Vec<(String, Status, Vec<String>)> {
+        (c.decls.iter())
+            .map(|d| {
+                let notes = d.notes.iter().map(|note| note.1.clone()).collect();
+                (d.name.clone(), d.status, notes)
+            })
+            .collect()
+    };
+    let names = |list: &[crate::session::RestedOn]| -> Vec<String> {
+        list.iter().map(|a| a.name.clone()).collect()
+    };
+    let all: Vec<&str> = (left_out().iter().map(|it| it.0))
+        .chain(WRITTEN_OUT)
+        .collect();
+    let named = check_accepting(PARTS, &all);
+    let mut refused: Vec<&str> = left_out().iter().map(|it| it.0).collect();
+    refused.sort_unstable();
+    assert_eq!(names(&named.not_accepted), refused);
+    assert_eq!(named.verdict(), Verdict::RejectedUser);
+    let filled: Vec<_> = (named.filled_in.iter())
+        .map(|it| (it.axiom.name.clone(), it.parts[0].what))
+        .collect();
+    let mut wanted: Vec<_> = (left_out().iter())
+        .map(|it| (it.0.to_string(), it.1))
+        .collect();
+    wanted.sort();
+    assert_eq!(filled, wanted);
+    // the refusal of each: at the axiom, with the kind of the part, its line and column, and how to write it out
+    let refusals = crate::report::axioms_not_accepted_in(&named, &src);
+    assert_eq!(refusals.len(), refused.len());
+    let lines = crate::span::LineMap::new(&src);
+    for ((at, said), axiom) in refusals.iter().zip(&named.filled_in) {
+        let d = decl(&named, &axiom.axiom.name);
+        assert_eq!(*at, d.span);
+        let part = &axiom.parts[0];
+        let (line, column) = lines.line_col(&src, part.at.start);
+        let begins = format!(
+            "this check does not accept the axiom `{}`{}{} at line {line}, column {column}. An axiom is accepted by its name",
+            axiom.axiom.whole_name(),
+            crate::report::AXIOM_NOT_WRITTEN_OUT,
+            part.what.words(),
+        );
+        assert!(said.starts_with(&begins), "{said}");
+        assert!(said.ends_with(part.what.to_write()), "{said}");
+    }
+    // the twins alone: accepted, by their names
+    let only: String = (PARTS.split("\n\n"))
+        .filter(|group| {
+            !left_out()
+                .iter()
+                .any(|it| group.contains(&format!("axiom {} :", it.0)))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let written = check_accepting(&only, &WRITTEN_OUT);
+    assert!(written.not_accepted.is_empty() && written.filled_in.is_empty());
+    assert_eq!(written.verdict(), Verdict::AcceptedWithAxioms);
+    // not named: refused as an axiom that is not named, in the words of that refusal; and every row is as it is where all are named
+    let unnamed = check_accepting(PARTS, &[]);
+    assert_eq!(names(&unnamed.not_accepted).len(), all.len());
+    assert!(unnamed.filled_in.is_empty());
+    for (_, said) in crate::report::axioms_not_accepted_in(&unnamed, &src) {
+        assert!(
+            said.contains(". To accept it, add ")
+                && !said.contains(crate::report::AXIOM_NOT_WRITTEN_OUT),
+            "{said}"
+        );
+    }
+    assert_eq!(rows(&unnamed), rows(&named));
+    assert_eq!(rows(&check(PARTS)), rows(&named));
+}
+
+/// Under `--allow-holes` a definition with a hole stands in by its signature, which the core reads as it reads an axiom's statement. It is no axiom, nobody
+/// accepts it by its name, and its row has no note of the kind.
+#[test]
+fn a_signature_that_stands_in_for_a_hole_is_not_marked_as_an_axioms_statement_is() {
+    let src = "abbrev keep : {A : Type 0} → A → A\nkeep a = a\n\nh : Id ℕ (keep zero) zero\nh = ?\n\naxiom a : Id ℕ (keep zero) zero\n";
+    let c = check_under(src, true);
+    let h = decl(&c, "h");
+    assert!(h.stands_in_with_holes(), "PREMISE: {:?}", h.status);
+    let marked = |d: &DeclReport| {
+        (d.noted.iter()).any(|note| note.kind == crate::report::NoteKind::AxiomStatementFilledIn)
+    };
+    assert!(!marked(h) && h.filled_in().is_empty(), "{:?}", h.notes);
+    assert!(marked(decl(&c, "a")), "PREMISE: the axiom beside it is");
+}
+
+const LOW_PARTS: &str = "pub data ℕ : Type 0 where\n  zero : ℕ\n  suc : ℕ → ℕ\n\nabbrev pub keep : {A : Type 0} → A → A\nkeep a = a\n\n\
+    axiom pub a : Id ℕ (keep zero) zero\n\naxiom pub w : Id ℕ (keep {A = ℕ} zero) zero\n";
+const TOP_PARTS: &str = "from Low use ℕ, zero, keep, a, w\n\npub t : Id ℕ (keep zero) zero\nt = a\n\npub u : Id ℕ (keep {A = ℕ} zero) zero\nu = w\n";
+
+/// Of each module that the run reports, by name: the axioms that the check does not accept; and those of them that it names, each with the kinds of its
+/// parts and the text at which its first part stands.
+type Refused = Vec<(
+    String,
+    Vec<String>,
+    Vec<(String, Vec<crate::report::FilledIn>, String)>,
+)>;
+
+fn refused_in(c: &LibraryChecked) -> Refused {
+    let mut all: Refused = (c.modules.iter())
+        .map(|m| {
+            let lacks = m.not_accepted.iter().map(|a| a.whole_name()).collect();
+            let filled = (m.filled_in.iter())
+                .map(|it| {
+                    let kinds = it.parts.iter().map(|part| part.what).collect();
+                    let at = &LOW_PARTS[it.parts[0].at.start as usize..];
+                    let at = at.chars().take(9).collect();
+                    (it.axiom.whole_name(), kinds, at)
+                })
+                .collect();
+            (m.name.clone(), lacks, filled)
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// The mark is the row's, so it comes wherever the row comes: a module that declares a named axiom with a part left to antt, and a module that rests on it,
+/// are refused alike when they are made from source, when their files are left unopened, when they stand as judged, when their files are loaded, when
+/// the files lie in a directory below, when the check is asked for the upper module alone, and when the name is given only to a second run over a
+/// warm cache. The axiom beside it that is written out is accepted on every road.
+#[test]
+fn a_named_axiom_with_a_part_left_out_is_refused_on_every_road_by_which_its_row_comes() {
+    let room = Room::new("written-out");
+    let texts = [("Low", LOW_PARTS), ("Top", TOP_PARTS)];
+    let both = ["Low", "Top"];
+    let part = |module: &str| {
+        let filled = vec![(
+            "Low.a".to_string(),
+            vec![crate::report::FilledIn::ImplicitArgument],
+            "keep zero".to_string(),
+        )];
+        (module.to_string(), vec!["Low.a".to_string()], filled)
+    };
+    let wanted: Refused = vec![part("Low"), part("Top")];
+    let stand = |c: &LibraryChecked| {
+        let stands = |m: &&crate::session::ModuleReport| {
+            m.checked_file == CheckedFile::Held(Validity::StandsAsJudged)
+        };
+        c.modules.iter().filter(stands).count()
+    };
+    let verdict = |c: &LibraryChecked| Verdict::of_file(&[], None, &c.modules);
+    // with no cache, and cold
+    let plain = run_over(&texts, &both, |o| o);
+    assert_eq!(refused_in(&plain), wanted);
+    assert_eq!(verdict(&plain), Verdict::RejectedUser);
+    let cold = run_over(&texts, &both, over(room.0.join("c"), false));
+    assert_eq!(refused_in(&cold), wanted);
+    // warm: both stand as judged; then with no record, where each file is judged and left unopened
+    let warm = run_over(&texts, &both, over(room.0.join("c"), false));
+    assert_eq!((stand(&warm), unopened(&warm)), (2, 2), "PREMISE");
+    assert_eq!(refused_in(&warm), wanted);
+    assert_eq!(verdict(&warm), Verdict::RejectedUser);
+    // asked for the upper module alone, which stands: the row of the axiom is the lower module's
+    let top = run_over(&texts, &["Top"], over(room.0.join("c"), false));
+    assert_eq!(
+        refused_in(&top),
+        vec![("Low".to_string(), Vec::new(), Vec::new()), part("Top")]
+    );
+    super::without_the_record(&room.0.join("c"));
+    let unread = run_over(&texts, &both, over(room.0.join("c"), false));
+    assert_eq!((stand(&unread), unopened(&unread)), (0, 2), "PREMISE");
+    assert_eq!(refused_in(&unread), wanted);
+    // loaded whole
+    let loaded = run_over(&texts, &both, over(room.0.join("c"), true));
+    assert!(
+        unopened(&loaded) == 0 && loaded.globals.lookup("Low.a").is_some(),
+        "PREMISE"
+    );
+    assert_eq!(refused_in(&loaded), wanted);
+    // from a directory below, as a host's copied files are
+    let below = Below {
+        dir: room.0.join("c"),
+        modules: Default::default(),
+        under: vec![String::new()],
+        archive: None,
+    };
+    let own = room.0.join("own");
+    let lower = run_over(&texts, &both, move |opts| CheckOptions {
+        cache_below: vec![below],
+        ..over(own, false)(opts)
+    });
+    assert_eq!(unopened(&lower), 2, "PREMISE: nothing is opened");
+    assert_eq!(refused_in(&lower), wanted);
+    // the name comes only with the second run: the first, which names nothing, fills the cache, and refuses both axioms as not named
+    let late = room.0.join("late");
+    let unnamed = run_over(&texts, &both, {
+        let late = late.clone();
+        move |opts| CheckOptions {
+            axioms: AcceptedAxioms::Only(Vec::new()),
+            ..over(late, false)(opts)
+        }
+    });
+    let lacks = |c: &LibraryChecked, m: &str| -> (Vec<String>, usize) {
+        let m = c.module(m).expect("reported");
+        (
+            m.not_accepted.iter().map(|a| a.whole_name()).collect(),
+            m.filled_in.len(),
+        )
+    };
+    let neither = (vec!["Low.a".to_string(), "Low.w".to_string()], 0);
+    assert_eq!(
+        [lacks(&unnamed, "Low"), lacks(&unnamed, "Top")],
+        [neither.clone(), neither]
+    );
+    let named = run_over(&texts, &both, over(late, false));
+    assert_eq!(
+        (stand(&named), unopened(&named)),
+        (2, 2),
+        "PREMISE: the second run opens nothing"
+    );
+    assert_eq!(refused_in(&named), wanted);
+    assert_eq!(verdict(&named), Verdict::RejectedUser);
+    // and the refusal's words, which name the part's place in the module that declares the axiom
+    let said = crate::report::axioms_not_accepted_among(&named.modules);
+    assert_eq!(said.len(), 1);
+    assert!(
+        said[0].starts_with(
+            "this check does not accept the axiom `Low.a`, which the modules `Low` and `Top` declare or rest on. The check names it as accepted, but its \
+             statement is not written out in full: antt fills in an implicit argument that is left out at line 8, column 21 of the module `Low`. "
+        ),
+        "{}",
+        said[0]
+    );
+}
+
+/// The axiom that is written out, alone: named, it is accepted on the same roads.
+#[test]
+fn a_named_axiom_that_is_written_out_is_accepted_cold_and_warm() {
+    let room = Room::new("written-out-twin");
+    let low = LOW_PARTS.replace("axiom pub a : Id ℕ (keep zero) zero\n\n", "");
+    let top = "from Low use ℕ, zero, keep, w\n\npub u : Id ℕ (keep {A = ℕ} zero) zero\nu = w\n";
+    let texts = [("Low", low.as_str()), ("Top", top)];
+    for run in ["cold", "warm"] {
+        let c = run_over(&texts, &["Low", "Top"], over(room.0.join("c"), false));
+        assert_eq!(
+            Verdict::of_file(&[], None, &c.modules),
+            Verdict::AcceptedWithAxioms,
+            "{run}"
+        );
+        assert!(
+            c.modules
+                .iter()
+                .all(|m| m.not_accepted.is_empty() && m.filled_in.is_empty()),
+            "{run}"
+        );
+    }
+}
+
+/// The rule goes by the row of the axiom's declaration. Where a run has none of a named axiom, in a report or in a cached file, it cannot tell that the
+/// statement is written out, and does not accept the axiom: it says so, and lists the axiom with no parts. A built-in axiom has no row and no text, and is
+/// accepted by its name. And with a row that shows no part, the same axiom is accepted.
+#[test]
+fn a_named_axiom_of_whose_declaration_the_run_has_no_row_is_not_accepted() {
+    use crate::session::{ModuleReport, RestedOn};
+    let axiom = |module: &str, name: &str| RestedOn {
+        module: module.to_string(),
+        name: name.to_string(),
+    };
+    let mut m = ModuleReport::new("M".to_string());
+    m.rests_on = vec![axiom("Gone", "ax"), axiom("Prim.Axiom", "lem")];
+    let names = ["Gone.ax", "Prim.Axiom.lem"].map(str::to_string).to_vec();
+    let accepted = AcceptedAxioms::Only(names);
+    m.hold_to(&accepted, &mut |_| None);
+    assert_eq!(m.not_accepted, [axiom("Gone", "ax")]);
+    assert!(
+        matches!(&m.filled_in[..], [it] if it.axiom == axiom("Gone", "ax") && it.parts.is_empty()),
+        "{:?}",
+        m.filled_in
+    );
+    assert_eq!(m.verdict(), Verdict::RejectedUser);
+    let said = crate::report::axioms_not_accepted_among(std::slice::from_ref(&m));
+    assert!(
+        matches!(&said[..], [one] if one.starts_with("this check does not accept the axiom `Gone.ax`, which the module `M` declares or rests on. ")
+            && one.ends_with(crate::report::AXIOM_ROW_NOT_AT_HAND)),
+        "{said:?}"
+    );
+    // a row that shows no part
+    m.hold_to(&accepted, &mut |_| Some(Vec::new()));
+    assert!(m.not_accepted.is_empty() && m.filled_in.is_empty());
+    assert_eq!(m.verdict(), Verdict::AcceptedWithAxioms);
+}

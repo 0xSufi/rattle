@@ -456,6 +456,18 @@ fn through_the_entry_with_exports(
     (fin, submitted, exports)
 }
 
+/// For a test of another file that has a host's resolver and options: the entry `module` over `src`, its imports read off the text, finished.
+pub(super) fn finished_over(
+    module: &str,
+    src: &str,
+    modules: &mut crate::session::Resolve<'_>,
+    opts: CheckOptions,
+) -> crate::session::entry::Finished {
+    let fin = driven(module, src, None, modules, None, None, opts, None);
+    fin.expect("the text lexes, lays out, parses and scopes as a whole")
+        .0
+}
+
 /// Submit `src` group by group; `None` if it does not lex, lay out or parse, or if the scope
 /// checker stops on the file as a whole. With `imports` left out they are read off the text. With
 /// `rebuilt_under`, each group is built again by a builder of the entry that has this stack budget
@@ -3331,6 +3343,42 @@ fn after_next_module_an_axiom_is_accepted_and_listed_under_the_module_that_decla
         let not = Vec::from_iter(fin.report.not_accepted.iter().map(|it| it.whole_name()));
         assert_eq!(not, &["lib.Second.b"][..usize::from(lacks)]);
     }
+}
+
+/// A host's entry accepts an axiom by its name only if its statement is written out: `a` leaves `keep`'s implicit argument to antt, and is refused though it is
+/// named; `b`, in the entry's second module, writes it and is accepted.
+#[test]
+fn an_entry_does_not_accept_a_named_axiom_while_antt_fills_in_a_part_of_its_statement() {
+    let src = "keep : {A : Type 1} → A → A\nkeep x = x\n\naxiom a : Id (Type 0) (keep (Unit {0})) (Unit {0})\n\n\
+               axiom b : Id (Type 0) (keep {A = Type 0} (Unit {0})) (Unit {0})\n";
+    let axioms = ["lib.First.a", "lib.Second.b"].map(str::to_string).to_vec();
+    let opts = CheckOptions {
+        axioms: crate::session::AcceptedAxioms::Only(axioms),
+        ..CheckOptions::on(antt_terms::StackBudget::UNLIMITED)
+    };
+    let (none, nothing) = (&mut NoModules, Some(&[][..]));
+    let fin = in_modules(&[("b", "lib.Second")], || {
+        driven("lib.First", src, nothing, none, None, None, opts, None)
+    });
+    let fin = fin.expect("it scopes").0;
+    let listed = Vec::from_iter(fin.axioms().iter().map(|it| it.whole_name()));
+    assert_eq!(
+        listed,
+        ["lib.First.a", "lib.Second.b"],
+        "PREMISE: both are axioms"
+    );
+    let not = Vec::from_iter(fin.report.not_accepted.iter().map(|it| it.whole_name()));
+    assert_eq!(not, ["lib.First.a"]);
+    let filled: Vec<_> = (fin.report.filled_in.iter())
+        .map(|it| {
+            (
+                it.axiom.whole_name(),
+                it.parts.iter().map(|part| part.what).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let wanted = vec![crate::report::FilledIn::ImplicitArgument];
+    assert_eq!(filled, [("lib.First.a".to_string(), wanted)]);
 }
 
 /// After [`Entry::next_module`] a name of the elaborator's has the module that declares the item: the earlier module for an earlier module's item, the new one for its own.

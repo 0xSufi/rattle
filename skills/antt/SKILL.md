@@ -166,7 +166,7 @@ Prefer the native one. Match on `zero` and `suc n` in both. Write an index as `s
 | `variable`, `section` | `mod _ {A : Type 0} (f : A → A) where`, indented |
 | `termination_by` | structural recursion only: add fuel, or `WellFounded.fix` |
 | `example`, `theorem`, `def` | a named signature, then clauses |
-| `postulate` | `axiom`, refused unless the project lists it under `"axioms"` |
+| `postulate` | `axiom`, refused unless the project lists it under `"axioms"`; a listed axiom is accepted only if its statement leaves nothing to AnTT: no tactic, no `_`, no `unfold … in`, each implicit argument given as `{x = e}` and each instance as `⦃x = e⦄` |
 
 Slips that AnTT may accept with another meaning:
 

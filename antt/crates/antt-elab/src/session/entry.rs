@@ -664,6 +664,9 @@ pub struct Entry<'t> {
     /// ([`Entry::term`]): what the cached file of a module that its plug-in fills is held to ([`fill`])
     asked: crate::scope::Asked,
     imported: Vec<ModuleReport>,
+    /// The axioms of the imported modules that have no report, each with the parts that its statement leaves to antt, as the cached file of its module says
+    /// them ([`DepGraph::filled_in_with_no_report`]): a part of a lower step enters by need, and has no report by which [`Entry::finish`] could ask.
+    filled_below: Vec<(super::RestedOn, Vec<super::FilledPart>)>,
     /// a node for each module that the import lines loaded, directly or through another, and for each that was begun: which modules there are, for whoever asks which of them
     /// declares an item ([`crate::elab::Table::module_of`]). `None` in an entry that a plug-in fills inside a file's check: there the table has what lies around the module
     nodes: Option<std::sync::Arc<crate::elab::around::Nodes>>,
@@ -1220,6 +1223,7 @@ impl<'t> Entry<'t> {
         let accepted = opts.axioms.clone();
         let loaded = std::sync::Arc::clone(&graph.nodes);
         table.in_an_entry_over(std::sync::Arc::clone(&loaded));
+        let filled_below = graph.filled_in_with_no_report(&modules);
         let idle = graph.here_for_nothing(graph.entry_imports());
         let (opened_for_nothing, modules): (Vec<ModuleReport>, Vec<ModuleReport>) =
             (modules.into_iter()).partition(|m| graph.index.get(&m.name).is_some_and(|&k| idle[k]));
@@ -1288,6 +1292,7 @@ impl<'t> Entry<'t> {
             at_rows: 0,
             asked: Default::default(),
             imported: modules,
+            filled_below,
             nodes: Some(loaded),
             opened_for_nothing,
             exports: Vec::new(),
@@ -4541,14 +4546,28 @@ impl<'t> Entry<'t> {
         super::audit_what_came_on_trust(&self.admit.globals, &self.admit.table);
         let (all, from) = (&self.admit.decls, &self.reports_from);
         let upto = from.iter().skip(1).copied().chain([all.len()]);
-        let mut own_axioms: Vec<_> = (self.begun.iter().zip(from.iter().zip(upto)))
+        let mut own_axioms: Vec<_> = (self.begun.iter().zip(from.iter().zip(upto.clone())))
             .flat_map(|(of, (&from, upto))| super::ListedAxiom::among(of, &all[from..upto]))
             .collect();
         own_axioms.sort_by_key(|it| it.at.start);
+        // (what the statement of each leaves to antt, by its row: asked while the rows still lie by module)
+        let own_filled: Vec<(super::RestedOn, Vec<super::FilledPart>)> =
+            (self.begun.iter().zip(from.iter().zip(upto)))
+                .flat_map(|(of, (&from, upto))| {
+                    let axioms = all[from..upto]
+                        .iter()
+                        .filter(|d| d.status == super::Status::Axiom);
+                    axioms.map(move |d| {
+                        let (module, name) = (of.clone(), d.name.clone());
+                        (super::RestedOn { module, name }, d.filled_in())
+                    })
+                })
+                .collect();
         let Entry {
             admit,
             module,
             imported,
+            filled_below,
             opened_for_nothing,
             cache_unwritten,
             accepted,
@@ -4595,6 +4614,7 @@ impl<'t> Entry<'t> {
                 rests_on,
                 asked_for: true,
                 not_accepted: Vec::new(),
+                filled_in: Vec::new(),
             },
             imported,
             opened_for_nothing,
@@ -4604,7 +4624,16 @@ impl<'t> Entry<'t> {
             built_in_from_cache: table.built_in_from_cache.clone(),
             own_axioms,
         };
-        finished.report.not_accepted = accepted.lacks(finished.axioms_rested_on());
+        // (an imported module's report has the rows of its axioms, however it came)
+        let imported = || finished.imported.iter().map(|m| (&*m.name, &*m.decls));
+        let held = accepted.lacks(finished.axioms_rested_on(), &mut |axiom| {
+            let own = own_filled.iter().find(|it| it.0 == *axiom);
+            let below = || filled_below.iter().find(|it| it.0 == *axiom);
+            (own.map(|it| it.1.clone()))
+                .or_else(|| super::filled_in_by_its_row(axiom, imported()))
+                .or_else(|| below().map(|it| it.1.clone()))
+        });
+        (finished.report.not_accepted, finished.report.filled_in) = held;
         finished
     }
 }
@@ -5141,6 +5170,7 @@ pub(super) fn fill(
             at_rows: 0,
             asked: Default::default(),
             imported: Vec::new(),
+            filled_below: Vec::new(),
             nodes: None,
             opened_for_nothing: Vec::new(),
             exports: Vec::new(),

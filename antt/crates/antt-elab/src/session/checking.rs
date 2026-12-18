@@ -857,7 +857,8 @@ impl<'a> Checking<'a, '_> {
             (m.walked.iter_mut()).for_each(|it| self.texts.share(&mut it.module));
         }
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
         );
@@ -2397,6 +2398,7 @@ impl<'a> Checking<'a, '_> {
             rests_on: header.rests_on().to_vec(),
             asked_for: false,
             not_accepted: Vec::new(),
+            filled_in: Vec::new(),
         });
         // (what it shows is kept for its readers' reads, and the rest of the file let go: a graph holds thousands)
         let read = || {
@@ -2661,6 +2663,7 @@ impl<'a> Checking<'a, '_> {
                     rests_on,
                     asked_for: false,
                     not_accepted: Vec::new(),
+                    filled_in: Vec::new(),
                 });
                 // (not where a line was just written anew: the file no longer begins with the head that is held, so
                 // the rest could not be read again)
@@ -2766,6 +2769,7 @@ impl<'a> Checking<'a, '_> {
                     rests_on: Vec::new(),
                     asked_for: false,
                     not_accepted: Vec::new(),
+                    filled_in: Vec::new(),
                 });
                 return Err(Stop::TheTurn);
             }
@@ -3081,6 +3085,7 @@ impl<'a> Checking<'a, '_> {
                 rests_on: Vec::new(),
                 asked_for: false,
                 not_accepted: Vec::new(),
+                filled_in: Vec::new(),
             });
             return Err(Stop::TheTurn);
         }
@@ -3116,6 +3121,7 @@ impl<'a> Checking<'a, '_> {
                 rests_on: Vec::new(),
                 asked_for: false,
                 not_accepted: Vec::new(),
+                filled_in: Vec::new(),
             });
             return Err(Stop::TheTurn);
         }
@@ -3147,6 +3153,7 @@ impl<'a> Checking<'a, '_> {
                 rests_on: Vec::new(),
                 asked_for: false,
                 not_accepted: Vec::new(),
+                filled_in: Vec::new(),
             });
             return Err(Stop::TheTurn);
         }
@@ -4433,6 +4440,7 @@ impl<'a> Checking<'a, '_> {
             rests_on,
             asked_for: false,
             not_accepted: Vec::new(),
+            filled_in: Vec::new(),
         });
         // (its file was read whole to be judged, and nothing more is asked of it here)
         if printed_here {
@@ -4608,7 +4616,8 @@ impl<'a> Checking<'a, '_> {
             self.each_item_is_at_home(graph);
         }
         graph.complete(
-            &mut self.modules[self.told..],
+            &mut self.modules,
+            self.told,
             &mut self.table.refused_bodies_mut(),
             self.opts,
         );

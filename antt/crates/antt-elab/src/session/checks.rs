@@ -331,6 +331,7 @@ pub(super) fn of_the_root(mut all: LibraryChecked, module: &str) -> Checked {
         decls: own.decls,
         rests_on: own.rests_on,
         not_accepted: own.not_accepted,
+        filled_in: own.filled_in,
         stopped: own.stopped,
         globals: all.globals,
         table: all.table,
@@ -462,6 +463,7 @@ fn stopped_early(
         decls: Vec::new(),
         rests_on: Vec::new(),
         not_accepted: Vec::new(),
+        filled_in: Vec::new(),
         stopped: Some(stopped),
         globals: placeholder_globals(stack)?,
         table: Table::default(),
@@ -672,6 +674,7 @@ impl LibraryChecked {
         for m in self.modules.iter_mut().filter(of_it) {
             m.asked_for = false;
             m.not_accepted.clear();
+            m.filled_in.clear();
         }
     }
 
@@ -2402,6 +2405,7 @@ fn check_faulted(
         resolve,
         &opts,
     );
+    hold_to_the_accepted_axioms(&mut checked, &graph, &opts);
     all_was_read(&checked.table, &graph.below)?;
     signatures_led_into(
         (&checked.resolutions, &checked.info, &checked.table),
@@ -2895,13 +2899,14 @@ pub(crate) fn check_entry_file(
     decls.sort_by_key(|d| d.span.start);
     info.sort_by_key(|i| (i.span.start, i.span.end));
     filled.sort_by_key(|f| (f.site.start, f.site.end));
-    let mut checked = Checked {
+    let checked = Checked {
         info,
         filled,
         group_records: group_reads.into_iter().map(|it| it.in_order()).collect(),
         decls,
         rests_on,
         not_accepted: Vec::new(),
+        filled_in: Vec::new(),
         stopped,
         globals,
         table,
@@ -2929,8 +2934,18 @@ pub(crate) fn check_entry_file(
         meant: None,
         sealed_as,
     };
-    checked.not_accepted = opts.axioms.lacks(checked.axioms_rested_on());
     (checked, asked)
+}
+
+/// Holds a file's check to the axioms that it accepts. The file comes after the modules that it reaches, so the row of an axiom that it rests on is its own
+/// or among their reports; or else it is in the cached file of a module that has no report, as a part that entered by need has none.
+fn hold_to_the_accepted_axioms(checked: &mut Checked, graph: &DepGraph, opts: &CheckOptions) {
+    let own = (checked.module.as_deref().unwrap_or(""), &*checked.decls);
+    let rows = || std::iter::once(own).chain(checked.modules.iter().map(|m| (&*m.name, &*m.decls)));
+    let held = (opts.axioms).lacks(checked.axioms_rested_on(), &mut |axiom| {
+        filled_in_by_its_row(axiom, rows()).or_else(|| graph.filled_in_by_its_file(axiom))
+    });
+    (checked.not_accepted, checked.filled_in) = held;
 }
 
 #[cfg(test)]

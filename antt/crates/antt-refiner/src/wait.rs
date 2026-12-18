@@ -9,7 +9,7 @@ use crate::{Cx, El, Out, Res};
 use antt_matches::flip::{Flip, turn};
 use antt_tree::finding::parts::ForTheKernel;
 use antt_tree::finding::{BlankOrigin, Blocked, CannotInfer, LevelOrigin, Why};
-use antt_tree::made::Doing;
+use antt_tree::made::{Doing, FilledIn};
 use antt_tree::syntax::TmId;
 use antt_tree::{Finding, Place};
 use antt_values::{At, BlankId, FIRST_BLANK, Frozen, Level, Map, News, Node, Open, Set, Tm, Val};
@@ -504,6 +504,24 @@ impl El<'_, '_> {
             _ => cx.k,
         };
         let text = self.told.in_hand;
+        // (the solver's own blanks stand for no part of the text: a stand-in, what is left of a blank, a component)
+        let filled = match what {
+            BlankOrigin::Implicit { .. } if role == Role::Instance => Some(FilledIn::Instance),
+            BlankOrigin::Implicit { .. }
+            | BlankOrigin::Field { .. }
+            | BlankOrigin::StatedByCon { .. } => Some(FilledIn::Implicit),
+            BlankOrigin::Written => Some(FilledIn::Blank),
+            BlankOrigin::Called { .. } => Some(FilledIn::Call),
+            BlankOrigin::TypeOfBinder { .. } => Some(FilledIn::Type),
+            BlankOrigin::Hole
+            | BlankOrigin::StandIn
+            | BlankOrigin::Refined { .. }
+            | BlankOrigin::Pruned { .. }
+            | BlankOrigin::Component { .. } => None,
+        };
+        if let Some(filled) = filled {
+            self.fills_in(cx, filled, at);
+        }
         (self.w.origins).push(Origin {
             text,
             ..Origin::new(cx, at, what, role)

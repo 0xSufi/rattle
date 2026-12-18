@@ -537,7 +537,17 @@ fn with_the_unworded(
     use antt_tree::made::NoteKind as Of;
     use antt_tree::syntax::{Tm, TmId};
     for it in &made.notes {
+        // (the mark by which no check accepts the axiom: it is told in its own words, whatever became of the others)
+        if let Of::AxiomStatementFilledIn(what) = it.kind {
+            let said = crate::report::axiom_filled_in_note(crate::report::FilledIn::of(what));
+            let note = Note::new(span(it.place), NoteKind::AxiomStatementFilledIn, said);
+            if !notes.contains(&note) {
+                notes.push(note);
+            }
+            continue;
+        }
         let (kind, what) = match it.kind {
+            Of::AxiomStatementFilledIn(_) => unreachable!("told above"),
             Of::Tactic(k) => match &made.remarks[k as usize].0 {
                 it if it.is == Remark::Advice => continue,
                 it => (

@@ -1131,7 +1131,7 @@ fn print_surface(
     }
     print_axioms(file, &checked.axioms_rested_on());
     let lines = std::cell::LazyCell::new(|| antt_elab::span::LineMap::new(src));
-    for (at, said) in antt_elab::report::axioms_not_accepted_in(checked) {
+    for (at, said) in antt_elab::report::axioms_not_accepted_in(checked, src) {
         let (l, c) = lines.line_col(src, at.start);
         say(format_args!("{file}:{l}:{c}: {AXIOM_NOT_ACCEPTED}: {said}"));
     }
@@ -3876,6 +3876,9 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
     if !checked.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&checked.not_accepted);
     }
+    if !checked.filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&checked.filled_in);
+    }
     // said only where there is one: what `antt check` warns of beside "unused_use". It moves no verdict
     if !checked.header_warnings.is_empty() {
         doc["header_warnings"] = header_warnings_json(&checked.header_warnings, &span);
@@ -3928,6 +3931,18 @@ fn then_the_axioms(
 /// The whole names of `axioms`, as a JSON list.
 fn whole_names(axioms: &[antt_elab::session::RestedOn]) -> serde_json::Value {
     axioms.iter().map(|a| a.whole_name()).collect()
+}
+
+/// A report's `"axioms_not_written_out"`: those of `"axioms_not_accepted"` that the check names, each with the parts of its statement that antt
+/// filled in. A part's `start` and `end` are byte offsets in the text of the module that declares the axiom, where the first part of that kind stands.
+/// An axiom with no parts is one of whose declaration the run has no row.
+fn not_written_out(axioms: &[antt_elab::session::FilledAxiom]) -> serde_json::Value {
+    let part = |part: &antt_elab::session::FilledPart| serde_json::json!({"part": part.what.key(), "start": part.at.start, "end": part.at.end});
+    let one = |it: &antt_elab::session::FilledAxiom| {
+        let parts: Vec<_> = it.parts.iter().map(part).collect();
+        serde_json::json!({"axiom": it.axiom.whole_name(), "parts": parts})
+    };
+    axioms.iter().map(one).collect()
 }
 
 /// A report's `"trust"`, but for what it says of the items that came in on trust, which a file's report and a project's each say in their own way:
@@ -4222,6 +4237,9 @@ fn module_json(
     }
     if !m.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&m.not_accepted);
+    }
+    if !m.filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&m.filled_in);
     }
     // said only where there is one: the declarations that rest on a definition whose body was refused
     let over_refused: Vec<serde_json::Value> = (m.decls.iter())
@@ -4539,6 +4557,15 @@ fn report_project(
         .collect();
     if !not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&Vec::from_iter(not_accepted));
+    }
+    // (each module that rests on such an axiom has it with the same parts: once)
+    let mut filled_in: Vec<_> = (session.modules.iter())
+        .flat_map(|m| m.filled_in.iter().cloned())
+        .collect();
+    filled_in.sort_by(|a, b| a.axiom.cmp(&b.axiom));
+    filled_in.dedup_by(|a, b| a.axiom == b.axiom);
+    if !filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&filled_in);
     }
     let text = serde_json::to_string_pretty(&keys_sorted(doc)).expect("a JSON value serializes");
     // (line ends inside strings are escaped and only top-level keys are indented by two, so this text occurs once)
@@ -7200,7 +7227,7 @@ mod notes_json_tests {
     use super::{Kinds, notes_json};
     use antt_elab::report::{INTERNAL_NOTE, Note, NoteKind};
 
-    /// A note carries the name of its kind in the report's JSON, `"kind": "internal"`, if the kind has a name there: ten have, and a note of any
+    /// A note carries the name of its kind in the report's JSON, `"kind": "internal"`, if the kind has a name there: eleven have, and a note of any
     /// other kind has no `kind`. It goes by the note's kind and not by its words. Every note `antt report` writes goes through this function.
     #[test]
     fn a_note_carries_the_name_of_its_kind_if_that_has_one() {
@@ -7226,7 +7253,8 @@ mod notes_json_tests {
                 "waiting-term",
                 "waited-for",
                 "tactic-read-by-others",
-                "tactic-chose-data"
+                "tactic-chose-data",
+                "axiom-statement-is-filled-in"
             ]
         );
         // (what a host's tactic says is the tactic's, whatever its first word)

@@ -17,7 +17,7 @@ use antt_tree::finding::parts::{BinderSort, InACall, NoDimension};
 use antt_tree::finding::{
     BlankOrigin, ExpectedFunctionType, ImplicitRequired, Shown, Thing, TypeMismatch,
 };
-use antt_tree::made::Shows;
+use antt_tree::made::{FilledIn, Shows};
 use antt_tree::rows::Kernel;
 use antt_tree::syntax::{Arg, ArgKind, ArgLabel, List, Tm as Text, TmId};
 use antt_tree::{Finding, Place};
@@ -628,6 +628,13 @@ impl El<'_, '_> {
                 }
                 is => is,
             };
+            // (a match may find such a place with no blank made for it, so an axiom's statement counts it here)
+            match is {
+                At::Omitted(_) => self.fills_in(s.cx, FilledIn::Implicit, at),
+                At::Instance(_) => self.fills_in(s.cx, FilledIn::Instance, at),
+                At::Blank(e) => self.fills_in(s.cx, FilledIn::Blank, self.tree.at(e)),
+                _ => {}
+            }
             if let At::Text(_) | At::Blank(_) | At::Have(..) = is {
                 match gives.text.is_empty() {
                     true => gives.more = &gives.more[1..],

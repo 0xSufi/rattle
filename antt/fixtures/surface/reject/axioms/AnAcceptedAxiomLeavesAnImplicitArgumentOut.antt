@@ -1,0 +1,19 @@
+-- expect: reject [AxiomNotAccepted] same
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- message: The check names it as accepted, but its statement is not written out in full: antt fills in an implicit argument that is left out
+-- message: give the argument by its name, `f {x = e}`
+-- An axiom is accepted by its name, and what antt fills in can differ from one run to another, so a check accepts no axiom whose statement
+-- leaves a part to antt (docs/surface-syntax.md §2.2). The project file names `same`, whose statement leaves `keep`'s `{A}` to be found. The twin that is written out is in
+-- accept/axioms/AnAcceptedAxiomIsWrittenOutInFull.antt.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+abbrev keep : {A : Type 0} → A → A
+keep a = a
+
+axiom same : Id ℕ (keep zero) zero
+
+abbrev user : Id ℕ (keep zero) zero
+user = same

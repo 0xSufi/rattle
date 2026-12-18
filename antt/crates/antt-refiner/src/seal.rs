@@ -15,7 +15,7 @@ use antt_tree::finding::{
     Thing,
 };
 use antt_tree::ids::{Ref, Table};
-use antt_tree::made::{About, NoteKind, Role};
+use antt_tree::made::{About, FilledIn, NoteKind, Role};
 use antt_tree::names::{Made, segments};
 use antt_tree::rows::{Kernel, Kind};
 use antt_tree::syntax::{self, ArgPat, DeclId, DeclKind, List, Tm as Text, TmId};
@@ -939,6 +939,7 @@ impl El<'_, '_> {
     /// The symbols that the form adds to those that hold.
     #[expect(clippy::disallowed_methods, reason = "the set was made by held_of")]
     fn opened_by(&mut self, cx: Cx, e: TmId, names: List<syntax::Named>) -> Res<Vec<SymId>> {
+        self.fills_in(cx, FilledIn::Unfold, self.tree.at(e));
         let root = self.tree[self.tree.root()].kind;
         if self.ambient(cx).header != 0 || matches!(root, DeclKind::Open { defines: false, .. }) {
             return Err(NotYetSupported::UnfoldInOutsideADefinition.at(self.tree.at(e)));

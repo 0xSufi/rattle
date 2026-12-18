@@ -1,0 +1,54 @@
+-- expect: accept-with-axioms
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- message: user -> same
+-- A check accepts an axiom by its name only if its statement is written out in full (docs/surface-syntax.md §2.2): the implicit argument is given by its
+-- name (`same`), the instance is named (`tagged`), the term stands where a tactic could find it (`by-hand`), and nothing is unfolded by an `unfold … in`
+-- (`shut` is stated over an `abbrev`). A level argument that is left out is no such part: `leveled` leaves `pick`'s `{ℓ}` to be found. The twins that leave
+-- a part to antt are refused: reject/axioms/AnAcceptedAxiom*.antt.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+abbrev keep : {A : Type 0} → A → A
+keep a = a
+
+axiom same : Id ℕ (keep {A = ℕ} zero) zero
+
+abbrev user : Id ℕ (keep zero) zero
+user = same
+
+record Tagged (A : Type 0) : Type 0 where
+  tag : ℕ
+
+abbrev tag_of : (A : Type 0) ⦃t : Tagged A⦄ → ℕ
+tag_of A ⦃t⦄ = t.tag
+
+instance abbrev nat : Tagged ℕ
+nat = record { tag = zero }
+
+axiom tagged : Id ℕ (tag_of ℕ ⦃t = nat⦄) zero
+
+infixl 6 ◌+◌
+abbrev ◌+◌ : ℕ → ℕ → ℕ
+zero + n = n
+suc m + n = suc (m + n)
+
+abbrev +-zero : (n : ℕ) → Path ℕ (n + zero) n
++-zero zero = λ _. zero
++-zero (suc n) = λ i. suc (+-zero n i)
+
+abbrev hold : (n : ℕ) → Path ℕ (n + zero) n → ℕ
+hold n p = n
+
+axiom by-hand : (k : ℕ) → Id ℕ (hold k (+-zero k)) k
+
+abbrev Open : Type 0
+Open = ℕ
+
+axiom shut : Id Open zero zero
+
+abbrev pick {ℓ} : (A : Type ℓ) → A → A
+pick A a = a
+
+axiom leveled : Id ℕ (pick ℕ zero) zero

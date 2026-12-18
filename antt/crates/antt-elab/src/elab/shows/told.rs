@@ -2832,6 +2832,13 @@ impl<'t, 'a, 'g, 'v> Teller<'t, 'a, 'g, 'v> {
                     NoteKind::CasesNotChecked,
                     "antt skipped a check of its own work on this `elim`: it did not confirm that each case computes as written, because more than 8 `elim`s with nested patterns or indices nest here. The kernel still checks the term. To have every case confirmed, move an inner `elim` into a function of its own",
                 ),
+                Kind::AxiomStatementFilledIn(what) => {
+                    let said =
+                        crate::report::axiom_filled_in_note(crate::report::FilledIn::of(what));
+                    let kind = NoteKind::AxiomStatementFilledIn;
+                    self.el.note_once(Note::new(span(it.place), kind, said));
+                    continue;
+                }
                 Kind::Tactic(number) => {
                     self.remark(number);
                     continue;

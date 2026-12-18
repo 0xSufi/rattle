@@ -992,7 +992,7 @@ fn analyze_in(
             what: c.what.clone(),
         })
         .collect();
-    let not_accepted = crate::report::axioms_not_accepted_in(&checked);
+    let not_accepted = crate::report::axioms_not_accepted_in(&checked, text);
     let session::Checked {
         info,
         decls,

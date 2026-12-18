@@ -1470,19 +1470,62 @@ impl DepGraph {
         Reached::new(std::sync::Arc::clone(&self.heads), numbers)
     }
 
-    /// Gives `reports`, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
-    /// which of its axioms are not accepted. And [`name_the_refused`].
+    /// Gives the reports from `told` on, which the checking loop has just made, what goes by the call and not by the module: whether each was asked for, and
+    /// which of its axioms are not accepted. And [`name_the_refused`]. `modules`: all that the loop has made so far. A module comes after those
+    /// that it reaches, so the row of an axiom that it rests on is among them.
     pub(super) fn complete(
         &self,
-        reports: &mut [ModuleReport],
+        modules: &mut [ModuleReport],
+        told: usize,
         refused: &mut crate::hash::TextSet<String>,
         opts: &CheckOptions,
     ) {
-        for m in reports {
+        for at in told..modules.len() {
+            let (before, new) = modules.split_at_mut(at);
+            let m = &mut new[0];
             name_the_refused(refused, &format!("{}.", m.name), &mut m.decls);
             m.asked_for = self.asked_for.contains(&m.name);
-            m.hold_to(&opts.axioms);
+            let rows = || before.iter().map(|m| (&*m.name, &*m.decls));
+            m.hold_to(&opts.axioms, &mut |axiom| {
+                filled_in_by_its_row(axiom, rows()).or_else(|| self.filled_in_by_its_file(axiom))
+            });
         }
+    }
+
+    /// What the cached file of an axiom's module says of the axiom's statement, as [`filled_in_by_its_row`] reads a report. It is asked where no report of
+    /// the run has the axiom's row: a part of a lower step enters by need, and has no report. `None`: the graph has no such module, or no file of it, or the
+    /// file states no such axiom.
+    pub(super) fn filled_in_by_its_file(&self, axiom: &RestedOn) -> Option<Vec<FilledPart>> {
+        let m = &self.mods[*self.index.get(&axiom.module)?];
+        // (a part has no text, and its places are held to none)
+        let src = if m.is_part() { "" } else { &*m.text.src };
+        let rows = m.file()?.head().without_bodies(src).ok()?;
+        filled_in_by_its_row(axiom, std::iter::once((&*axiom.module, &*rows)))
+    }
+
+    /// [`Self::filled_in_by_its_file`] for every axiom of the modules that have none of the reports `reported`, for a check that lets go of the graph before it
+    /// knows which axioms it rests on: each axiom that a cached file states, with the parts that its statement leaves to antt.
+    pub(super) fn filled_in_with_no_report(
+        &self,
+        reported: &[ModuleReport],
+    ) -> Vec<(RestedOn, Vec<FilledPart>)> {
+        let reported: std::collections::BTreeSet<&str> =
+            reported.iter().map(|m| m.name.as_str()).collect();
+        let unreported = (self.mods.iter()).filter(|m| !reported.contains(m.text.name.as_str()));
+        unreported
+            .flat_map(|m| {
+                let src = if m.is_part() { "" } else { &*m.text.src };
+                let rows = m
+                    .file()
+                    .and_then(|file| file.head().without_bodies(src).ok());
+                (rows.into_iter().flatten())
+                    .filter(|d| d.status == Status::Axiom)
+                    .map(|d| {
+                        let (module, name) = (m.text.name.clone(), d.name.clone());
+                        (RestedOn { module, name }, d.filled_in())
+                    })
+            })
+            .collect()
     }
 
     /// Whose `item` is.

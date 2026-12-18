@@ -26,6 +26,8 @@ pub struct Checked {
     pub rests_on: Vec<RestedOn>,
     /// [`ModuleReport::not_accepted`], of the file
     pub not_accepted: Vec<RestedOn>,
+    /// [`ModuleReport::filled_in`], of the file
+    pub filled_in: Vec<FilledAxiom>,
     /// an error that stopped the file before or between declarations (lexical, layout, parse,
     /// scope)
     pub stopped: Option<ElabError>,
