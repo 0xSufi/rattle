@@ -1,16 +1,18 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The loops of `slice/sortedness.rt`.
+-- The loops of `slice/sortedness.rt`, and that of `fill_with`.
 from RattleGenerated.Prelude use ThisTarget
 mod Sortedness {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌
 use Rattle.core.crate.given {𝓁} as asked_for
 from Rattle.core.specs.Sequences.Search use AllNeighbors, Computes, ComputesPair
 from Rattle.core.specs.Traits.Calls use Reaches
 from Rattle.core.specs.Traits.Cmp use is_le
+from Rattle.core.specs.Traits.Iterator use CallsEachTime, Yields
 from native.List use length
 from std.Bool use Bool
-from std.List use List, ◌∷◌
+from std.List use List, ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌
 from std.Path use ◌≡◌
 
@@ -40,4 +42,16 @@ slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key g = record {
             × (now.earlier ≡ part last)
             × RestDecides (λ x y. is_le (g.K-PartialOrd.partial_cmp (part x) (part y))) now.self.now
                 (last ∷ now.item-iterator));
+}
+
+abbrev pub slice-moves-impl-MutSlice-a-T-fill_with :
+    (g : _) → asked_for.slice-moves-impl-MutSlice-a-T-fill_with-given g
+slice-moves-impl-MutSlice-a-T-fill_with g = record {
+  loop-item = λ now.
+      let rest = now.item-iterator.rest in
+      (now.item-iterator.len ≡ length rest.old)
+      × (made : List g.T.Value)
+      × Yields (CallsEachTime g.F-FnMut.post) now.args.make made now.make
+      × (now.args.self.new ≡ made ++ rest.new)
+      × (length made + length rest.old ≡ length now.args.self.old);
 }

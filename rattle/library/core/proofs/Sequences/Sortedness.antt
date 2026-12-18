@@ -1,18 +1,20 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The goals of `slice/sortedness.rt`.
+-- The goals of `slice/sortedness.rt`, and those of `fill_with`.
 from RattleGenerated.Prelude use ThisTarget
 mod Sortedness {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌<◌
 from Rattle.core.crate.invariants.Sortedness {𝓁} use RestDecides
 use Rattle.core.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Traits.Iterator use yields_one_more
 from Rattle.core.specs.Sequences.Search use AllNeighbors
 from Rattle.core.specs.Traits.Calls use at_start, called
 from Rattle.core.specs.Traits.Cmp use is_le
+from Rattle.core.specs.Traits.Iterator use CallsEachTime
 from native.List use length, lengths
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use ◌↔◌
 from std.Path use refl, subst, ◌≡◌
 
@@ -99,3 +101,13 @@ slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved g known 
       (x, is_later,
         one_passed (λ y z. is_le (g.K-PartialOrd.partial_cmp (part y) (part z))) known.args.self.now last
           x it.item-iterator known.borrow-next.new grind grind decides))
+
+pub slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved :
+    needs.slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved-goal
+slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved g known =
+    let (is_len, made, yields, is_new, is_count) = known.loop-item.invariant in
+    let x = known.make-item.result in
+    (grind lengths, made ++ [ x ],
+      yields_one_more (CallsEachTime g.F-FnMut.post) known.args.make made yields
+        (x, refl, known.make-item.ensures.value),
+      grind append_assoc, grind lengths)

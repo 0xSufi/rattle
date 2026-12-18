@@ -195,7 +195,7 @@ pub from Rattle.core.crate.invariants.Sort {𝓁} use
     slice-sort-stable-stable_sort-size, slice-sort-unstable-partition-closure-1-FnOnce-call_once,
     slice-sort-unstable-quicksort-size, slice-sort-unstable-select-size
 pub from Rattle.core.crate.invariants.Sortedness {𝓁} use
-    RestDecides,
+    RestDecides, slice-moves-impl-MutSlice-a-T-fill_with,
     slice-sortedness-impl-RefSlice-a-T-is_sorted_by,
     slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key
 pub from Rattle.core.crate.invariants.Str {𝓁} use

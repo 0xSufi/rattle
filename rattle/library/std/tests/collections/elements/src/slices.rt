@@ -44,6 +44,13 @@ fn rest_or_none<T>(items: &[T], count: usize) -> &[T]
     }
 }
 
+#[partial]
+fn sevens(items: &mut [u8; 3])
+    ensures { items.new ≡ [ 7, 7, 7 ] }
+{
+    items.fill_with(|| -> u8 ensures { result ≡ 7 } { 7 });
+}
+
 /// Whether no item is greater than the one before it.
 #[partial]
 fn is_falling(items: &[u8]) -> bool
