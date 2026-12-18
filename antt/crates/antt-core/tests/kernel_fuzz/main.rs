@@ -206,14 +206,11 @@ fn percent(n: u64, of: u64) -> String {
     format!("{:.1}%", 100.0 * n as f64 / of.max(1) as f64)
 }
 
+/// Every name with its count, the largest first. All are shown: a kind that came up once may be the one to look at.
 fn listed(all: &std::collections::BTreeMap<String, u64>) -> String {
     let mut all = Vec::from_iter(all);
     all.sort_by_key(|it| std::cmp::Reverse(*it.1));
-    let shown = Vec::from_iter(all.iter().take(14).map(|(name, n)| format!("{name} {n}")));
-    match all.len() > 14 {
-        true => format!("{}, and {} more kinds", shown.join(", "), all.len() - 14),
-        false => shown.join(", "),
-    }
+    Vec::from_iter(all.iter().map(|(name, n)| format!("{name} {n}"))).join(", ")
 }
 
 /// The last line of a run.
