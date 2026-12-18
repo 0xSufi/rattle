@@ -36,12 +36,25 @@ mod _ {A : Type 0} (eq : A → A → Bool) where
       dedup_onto (cond (repeats x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ])) rest
 
 mod _ {𝓁} {F A : Type 0} where
-  -- A closure gives this function of the two values that it is lent, and changes nothing.
+  -- A closure gives this function of the value that it is lent, and changes nothing.
+  abbrev pub KeyedBy :
+      {K : Type 0} (post : F → MutValue A → K → F → Type 𝓁) → F → (part : A → K) → Type 𝓁
+  KeyedBy post closure part =
+      EachCall post closure λ it key. (key ≡ part it.old) × (it.new ≡ it.old)
+
+  -- The same, for one that is lent two.
   abbrev pub DecidedBy : (post : F → MutValue A × MutValue A → Bool → F → Type 𝓁)
       → F
       → (test : A → A → Bool) → Type 𝓁
   DecidedBy post closure test = EachCall post closure λ two answer.
       (answer ≡ test two.0.old two.1.old) × (two.0.new ≡ two.0.old) × (two.1.new ≡ two.1.old)
+
+  -- A closure of two elements has taken the key of each in turn, and compared those.
+  abbrev pub ComparesKeys : {K : Type 0} (post : F → MutValue A → K → F → Type 𝓁) (eq : K → K → Bool)
+      → (before : F) → MutValue A × MutValue A → Bool → (after : F) → Type 𝓁
+  ComparesKeys {K} post eq before two answer after =
+      (first : K) × (second : K) × (between : F)
+      × post before two.0 first between × post between two.1 second after × (answer ≡ eq first second)
 
 mod _ {ℓ} {S A B : Type 0} (steps : Steps {ℓ} S A) (view : A → B) (source : S) (old : List B) where
   -- What the iterator gave before it ended has been added.

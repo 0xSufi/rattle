@@ -103,6 +103,14 @@ fn without_dips() -> Vec<u8>
     items
 }
 
+fn without_equal_halves() -> Vec<u8>
+    ensures { result ≡ [ 2, 4, 1 ] }
+{
+    let mut items = vec![2, 3, 4, 1];
+    items.dedup_by_key(|item: &mut u8| -> u8 ensures { (result ≡ item.old / 2) × (item.new ≡ item.old) } { *item / 2 });
+    items
+}
+
 fn pops_zero(items: &mut Vec<u8>) -> Option<u8>
     requires { items.old ≡ [ 1, 0 ] }
     ensures { (result ≡ Some 0) × (items.new ≡ [ 1 ]) }

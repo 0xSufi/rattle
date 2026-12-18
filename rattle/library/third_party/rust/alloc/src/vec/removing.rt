@@ -61,9 +61,21 @@ impl<T, A: Allocator> Vec<T, A> {
         T: Drop,
         K: PartialEq + Drop,
         F: FnMut(&mut T) -> K + Unconditional + Drop,
-        ensures { length self.new ≤ length self.old }
+        ensures shorter { length self.new ≤ length self.old }
+        ensures value {
+            (part : T → K)
+            → specs.lists.KeyedBy F-FnMut.post key_of part
+            → self.new ≡ specs.lists.dedup_onto (λ x latest. K-PartialEq.eq (part x) (part latest)) [] self.old
+        }
     {
-        self.dedup_by(|one: &mut T, other: &mut T| K::eq(&key_of(one), &key_of(other)));
+        self.dedup_by(|one: &mut T, other: &mut T| -> bool
+            ensures {
+                specs.lists.ComparesKeys F-FnMut.post K-PartialEq.eq key_of.old (one, other) result
+                  after.key_of.old
+            }
+        {
+            K::eq(&key_of(one), &key_of(other))
+        });
     }
 
     /// `is_same` takes an element, and then the latest that was kept.

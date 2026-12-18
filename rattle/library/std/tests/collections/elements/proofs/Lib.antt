@@ -47,6 +47,10 @@ pub vectors-without_dips-returns : needs.vectors-without_dips-returns-goal
 vectors-without_dips-returns known =
     grind (known.dedup_by.ensures.value ltb λ _ _ _ _ _ gives. gives.lower)
 
+pub vectors-without_equal_halves-returns : needs.vectors-without_equal_halves-returns-goal
+vectors-without_equal_halves-returns known =
+    grind (known.dedup_by_key.ensures.value (λ x. x / 2) λ _ _ _ _ _ gives. gives.lower)
+
 pub vectors-pops_zero-returns : needs.vectors-pops_zero-returns-goal
 vectors-pops_zero-returns known =
     grind (known.pop_if.ensures.last (λ x. eqb x 0) (λ _ _ gives. gives.lower) 0 grind)

@@ -47,7 +47,7 @@ A `BTreeMap`, a `BTreeSet` or a `BinaryHeap` keeps its own order in the same way
 
 Cloning any of the five hashes and compares nothing, so its proof needs each key's clone to equal it. A `Copy` key has that, and so does a derive or a container of such keys. A written `Clone` sets `ghost exact`, and generic code adds the bound `ExactClone`, as in `library/std/tests/collections/cloned_keys`. The dialect's collections need neither.
 
-`sort_by_cached_key` promises only a permutation. `dedup_by` and `dedup_by_key` promise only that a `Vec` doesn't grow. `pop_if` says what it does for a closure that changes nothing. `into_flattened` says only when it panics. Some forms of `extract_if` have no contract, such as a `LinkedList`'s and the loose collections'. An `Ok` from a map's `try_reserve` doesn't promise room.
+`sort_by_cached_key` promises only a permutation. `dedup_by` and `dedup_by_key` say what they keep if the closure computes a function of what it is lent and changes nothing, and otherwise only that a `Vec` doesn't grow. `pop_if` says what it does for a closure that changes nothing. `into_flattened` says only when it panics. Some forms of `extract_if` have no contract, such as a `LinkedList`'s and the loose collections'. An `Ok` from a map's `try_reserve` doesn't promise room.
 
 Nothing limits the effects of some functions, such as `spawn`, `join` and `Box::pin`, so code [whose effects are limited](../../compiler/proving/statements/README.md#a-modules-limit) can't call them.
 
