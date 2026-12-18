@@ -2,6 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 from Prim.Native.Nat use ◌<◌
+pub from Rattle.core.specs.Sequences.Search use AllNeighbors
 from RattleOwnership.References use RefValue
 from native.List use length
 pub from native.List use replicate, set

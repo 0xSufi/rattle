@@ -1,0 +1,29 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The loops of `slice/sortedness.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Sortedness {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.core.crate.given {𝓁} as asked_for
+from Rattle.core.specs.Sequences.Search use AllNeighbors, ComputesPair
+from Rattle.core.specs.Traits.Calls use Reaches
+from native.List use length
+from std.Bool use Bool
+from std.List use List, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ◌≡◌
+
+-- The whole is in order just if what the loop has left is.
+abbrev pub RestDecides : {A : Type 0} (test : A → A → Bool) (list rest : List A) → Type 0
+RestDecides test list rest =
+    AllNeighbors test list (length list) ↔ AllNeighbors test rest (length rest)
+
+abbrev pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by :
+    (g : _) → asked_for.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-given g
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by g = record {
+  loop-later = λ now.
+      Reaches g.F-FnMut.post now.args.is_in_order now.is_in_order
+      × ((test : g.T.Value → g.T.Value → Bool)
+          → ComputesPair g.F-FnMut.post now.args.is_in_order test
+          → RestDecides test now.self.now (now.earlier.now ∷ now.later-iterator));
+}

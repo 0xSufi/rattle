@@ -44,6 +44,14 @@ fn rest_or_none<T>(items: &[T], count: usize) -> &[T]
     }
 }
 
+/// Whether no item is greater than the one before it.
+#[partial]
+fn is_falling(items: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.AllNeighbors (λ x y. leb y x) items.now (length items.now) }
+{
+    items.is_sorted_by(|x: &u8, y: &u8| -> bool ensures { result ≡ leb y.now x.now } { y <= x })
+}
+
 fn clear_first(items: &mut [u8])
     ensures { items.new ≡ specs.set items.old 0 0 }
 {
