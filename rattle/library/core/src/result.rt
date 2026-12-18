@@ -262,6 +262,12 @@ impl<T, E> Result<T, E> {
         F: FnOnce(T) -> U + Drop,
         requires if_ok { (value : T) (_ : self ≡ Ok value) → F-FnOnce.pre f value }
         requires if_err { (error : E) (_ : self ≡ Err error) → D-FnOnce.pre default error }
+        ensures {
+            elim self [
+                | Ok value ↦ F-FnOnce.post f value result × D-Drop.dropped default
+                | Err error ↦ D-FnOnce.post default error result × F-Drop.dropped f
+            ]
+        }
     {
         match self {
             Ok(value) => f(value),

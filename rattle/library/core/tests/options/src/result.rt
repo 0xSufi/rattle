@@ -103,6 +103,19 @@ fn or_else(item: Result<u8, u8>) -> Result<u8, bool>
     )
 }
 
+fn map_or_else(item: Result<u8, u8>) -> u8
+    ensures { result ≡ elim item [ Ok n ↦ n / 2 | Err n ↦ n / 4 ] }
+{
+    item.map_or_else(
+        |n: u8| -> u8
+            ensures { result ≡ n / 4 }
+        { n / 4 },
+        |n: u8| -> u8
+            ensures { result ≡ n / 2 }
+        { n / 2 },
+    )
+}
+
 fn and(item: Result<u8, u8>, other: Result<bool, u8>) -> Result<bool, u8>
     ensures { result ≡ elim item [ Ok _ ↦ other | Err n ↦ Err n ] }
 {
