@@ -196,7 +196,8 @@ pub from Rattle.core.crate.invariants.Sort {𝓁} use
     slice-sort-unstable-quicksort-size, slice-sort-unstable-select-size
 pub from Rattle.core.crate.invariants.Sortedness {𝓁} use
     RestDecides,
-    slice-sortedness-impl-RefSlice-a-T-is_sorted_by
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key
 pub from Rattle.core.crate.invariants.Str {𝓁} use
     char-impl-char-encode_utf8, char-unicode-run_of,
     slice-ascii-impl-MutSlice-a-u8-make_ascii_lowercase,

@@ -9,6 +9,7 @@ from Rattle.core.crate.invariants.Sortedness {𝓁} use RestDecides
 use Rattle.core.crate.needs {𝓁} as needs
 from Rattle.core.specs.Sequences.Search use AllNeighbors
 from Rattle.core.specs.Traits.Calls use at_start, called
+from Rattle.core.specs.Traits.Cmp use is_le
 from native.List use length, lengths
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -75,3 +76,26 @@ slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order _ k
     let x = known.in-Some-next.field-0.now in
     one_failed test known.args.self.now it.earlier.now x it.later-iterator known.borrow-next.new grind
       (grind only (is_test, known.if-not-is_in_order.is)) (it.invariant.1 test computes)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init g known =
+    let gives = known.key_of-earlier.ensures.value in
+    let first = known.in-Some.field-0.0.now in
+    (called _ _ _ _ at_start gives, λ part computes.
+      (first, computes _ _ _ _ at_start gives,
+        all_left (λ y z. is_le (g.K-PartialOrd.partial_cmp (part y) (part z))) known.args.self.now
+          (first ∷ known.into_iter.result) grind))
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved g known =
+    let it = known.loop-item in
+    let gives = known.key_of-later.ensures.value in
+    let x = known.in-Some-next.field-0.now in
+    (called _ _ _ _ it.invariant.0 gives, λ part computes.
+      let is_later = computes _ _ _ _ it.invariant.0 gives in
+      let (last, is_earlier, decides) = it.invariant.1 part computes in
+      (x, is_later,
+        one_passed (λ y z. is_le (g.K-PartialOrd.partial_cmp (part y) (part z))) known.args.self.now last
+          x it.item-iterator known.borrow-next.new grind grind decides))

@@ -33,6 +33,13 @@ impl<'a, T> RefSlice<'a, T> {
     where
         F: FnMut(&'a T) -> K + Unconditional + Drop,
         K: PartialOrd + Drop,
+        ensures {
+            (part : T → K)
+            → specs.search.Computes F-FnMut.post key_of part
+            → ((result ≡ true)
+              ↔ specs.search.AllNeighbors (λ x y. specs.cmp.is_le (K-PartialOrd.partial_cmp (part x) (part y)))
+                  self.now (length self.now))
+        }
     {
         let Some((first, rest)) = self.split_first() else {
             return true;

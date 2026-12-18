@@ -52,6 +52,14 @@ fn is_falling(items: &[u8]) -> bool
     items.is_sorted_by(|x: &u8, y: &u8| -> bool ensures { result ≡ leb y.now x.now } { y <= x })
 }
 
+#[partial]
+fn has_rising_halves(low: u8, high: u8) -> bool
+    requires { high / 2 < low / 2 }
+    ensures { result ≡ false }
+{
+    [low, high].is_sorted_by_key(|item: &u8| -> u8 ensures { result ≡ item.now / 2 } { *item / 2 })
+}
+
 fn clear_first(items: &mut [u8])
     ensures { items.new ≡ specs.set items.old 0 0 }
 {

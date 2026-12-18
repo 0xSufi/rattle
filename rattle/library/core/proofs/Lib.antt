@@ -1169,7 +1169,9 @@ pub from Rattle.core.crate.proofs.Sequences.Search {𝓁} use
 pub from Rattle.core.crate.proofs.Sequences.Sortedness {𝓁} use
     slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-init,
     slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved,
-    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved
 pub from Rattle.core.crate.proofs.Sequences.Slice.Comparing {𝓁} use
     slice-comparing-compare_starts-by_hand
 pub from Rattle.core.crate.proofs.Sequences.Slice.Whole {𝓁} use
