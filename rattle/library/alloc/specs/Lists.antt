@@ -3,7 +3,9 @@
 
 -- What some methods of slices and vectors compute.
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.core.specs.Traits.Calls use EachCall
 from Rattle.core.specs.Traits.Iterator use Drains, Steps, Yields
+from RattleOwnership.References use MutValue
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false
 from std.List use List, [], map, ◌++◌, ◌∷◌
@@ -32,6 +34,14 @@ mod _ {A : Type 0} (eq : A → A → Bool) where
   dedup_onto kept [] = kept
   dedup_onto kept (x ∷ rest) =
       dedup_onto (cond (repeats x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ])) rest
+
+mod _ {𝓁} {F A : Type 0} where
+  -- A closure gives this function of the two values that it is lent, and changes nothing.
+  abbrev pub DecidedBy : (post : F → MutValue A × MutValue A → Bool → F → Type 𝓁)
+      → F
+      → (test : A → A → Bool) → Type 𝓁
+  DecidedBy post closure test = EachCall post closure λ two answer.
+      (answer ≡ test two.0.old two.1.old) × (two.0.new ≡ two.0.old) × (two.1.new ≡ two.1.old)
 
 mod _ {ℓ} {S A B : Type 0} (steps : Steps {ℓ} S A) (view : A → B) (source : S) (old : List B) where
   -- What the iterator gave before it ended has been added.

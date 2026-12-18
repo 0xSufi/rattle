@@ -140,7 +140,16 @@ impl<T, A: Allocator> Gap<T, A> {
     #[inline]
     pub(super) fn neighbors_mut(&mut self) -> (&mut T, &mut T)
         requires { 0 < length self.old.front × 0 < length self.old.middle }
-        ensures { specs.runs.AreAsLong self.old self.new × (self.new.room ≡ self.old.room) }
+        ensures long { specs.runs.AreAsLong self.old self.new × (self.new.room ≡ self.old.room) }
+        ensures next {
+            (self.old.middle ≡ result.0.old ∷ drop 1 self.old.middle)
+            × (self.new.middle ≡ result.0.new ∷ drop 1 self.old.middle)
+        }
+        ensures kept {
+            let last = length self.old.front - 1 in
+            (specs.slot.get_elem? self.old.front last ≡ Some result.1.old)
+            × (self.new.front ≡ specs.slot.set self.old.front last result.1.new)
+        }
     {
         let (before, after) = self.slots.deref_mut().split_at_mut(self.start);
         (after[0].get_mut(), before[self.kept - 1].get_mut())

@@ -90,6 +90,19 @@ fn without_repeats() -> Vec<u8>
     items
 }
 
+/// Drops what is less than the latest that was kept.
+fn without_dips() -> Vec<u8>
+    ensures { result ≡ [ 1, 3, 4 ] }
+{
+    let mut items = vec![1, 3, 2, 4];
+    items.dedup_by(
+        |next: &mut u8, kept: &mut u8| -> bool
+            ensures { (result ≡ ltb next.old kept.old) × (next.new ≡ next.old) × (kept.new ≡ kept.old) }
+        { *next < *kept },
+    );
+    items
+}
+
 fn pops_zero(items: &mut Vec<u8>) -> Option<u8>
     requires { items.old ≡ [ 1, 0 ] }
     ensures { (result ≡ Some 0) × (items.new ≡ [ 1 ]) }
