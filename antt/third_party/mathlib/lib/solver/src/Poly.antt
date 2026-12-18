@@ -10,7 +10,7 @@ from solver.Algebra use Numbers
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
 
--- A branch that holds a recursive call stands in an `elim` or behind a `let`: `antt-core`'s default kernel computes arguments first.
+-- A branch that holds a recursive call stands in an `elim` or behind a `let`: the proved kernel, which `antt-core` asks, computes arguments first.
 abbrev pub by_order {ℓ} : {A : Type ℓ} → Ordering → A → A → A → A
 by_order o l e g = elim o [ Ordering.lt ↦ l | Ordering.eq ↦ e | Ordering.gt ↦ g ]
 

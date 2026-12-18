@@ -949,6 +949,31 @@ pub fn check_modules(
     check_modules_on(roots, resolve, opts, Road::Alone)
 }
 
+/// [`check_modules`] for a host whose own output must stay as it is. In a build that asks a second kernel (`tools/cfg/recheck.toml`) it does not end with a line on standard error
+/// that says on how many checks the two agreed: the host has those words from [`agreement`]. The lines that say where the two differ are printed all the same.
+///
+/// # Errors
+/// As for [`check_modules`].
+pub fn check_modules_for_a_host(
+    roots: &[String],
+    resolve: &mut Resolve<'_>,
+    opts: CheckOptions,
+) -> Result<LibraryChecked, SessionRefused> {
+    check_modules_untold(roots, resolve, opts, Road::Alone)
+}
+
+/// The line with which a check of modules ends in a build that asks a second kernel (`tools/cfg/recheck.toml`): on how many checks of this session the two agreed.
+/// `None` in any other build, where one kernel alone has checked.
+pub fn agreement(globals: &Globals) -> Option<String> {
+    match globals.seconded() {
+        Some([n, steps]) => Some(format!(
+            "KERNELS agree on {n} checks; the second took {steps} steps"
+        )),
+        None if cfg!(antt_recheck) => Some("KERNELS: nothing was checked twice".into()),
+        None => None,
+    }
+}
+
 /// What [`print_modules`] gives.
 pub struct Prints {
     /// What a check of the same modules says, but that a named module which a plug-in fills was filled: so its report has its
@@ -1063,18 +1088,23 @@ pub(super) fn check_modules_on(
     opts: CheckOptions,
     road: Road<'_>,
 ) -> Result<LibraryChecked, SessionRefused> {
+    let checked = check_modules_untold(roots, resolve, opts, road);
+    if let Some(line) = checked.as_ref().ok().and_then(|it| agreement(&it.globals)) {
+        crate::report::say(format_args!("{line}"));
+    }
+    checked
+}
+
+/// [`check_modules_on`], but that nothing is said of how far two kernels agreed ([`agreement`]).
+fn check_modules_untold(
+    roots: &[String],
+    resolve: &mut Resolve<'_>,
+    opts: CheckOptions,
+    road: Road<'_>,
+) -> Result<LibraryChecked, SessionRefused> {
     // (a text is asked for in front of the loop, at its visit, behind the loop and in a later attempt: it is read and hashed once)
     let kept = resolve.kept().map(|kept| kept.keeps_texts(true));
     let checked = in_attempts(roots, resolve, opts, road);
-    match checked.as_ref().map(|it| it.globals.seconded()) {
-        Ok(Some([n, steps])) => crate::report::say(format_args!(
-            "KERNELS agree on {n} checks; the second took {steps} steps"
-        )),
-        Ok(None) if cfg!(antt_recheck) => {
-            crate::report::say(format_args!("KERNELS: nothing was checked twice"))
-        }
-        _ => {}
-    }
     if let (Some(before), Some(kept)) = (kept, resolve.kept()) {
         kept.keeps_texts(before);
     }

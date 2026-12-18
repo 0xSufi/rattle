@@ -23,7 +23,8 @@ def _library_impl(ctx):
 
     checked = ctx.actions.declare_directory(ctx.label.name + ".checked")
     arguments = ctx.actions.args()
-    arguments.add_all([ctx.executable._antt, str(ctx.attr.jobs), folder, checked.path, ",".join(ctx.attr.axioms)])
+    second_kernel = ctx.attr._second_kernel[config_common.FeatureFlagInfo].value
+    arguments.add_all([ctx.executable._antt, str(ctx.attr.jobs), second_kernel, folder, checked.path, ",".join(ctx.attr.axioms)])
     arguments.add_all(layout)
     arguments.add("--")
     arguments.add_all(below, expand_directories = False)
@@ -55,6 +56,8 @@ _library = rule(
         "_antt": attr.label(default = "@antt_src//:antt", executable = True, cfg = "target"),
         "_check": attr.label(default = "//bazel:check_antt.sh", allow_single_file = True, executable = True, cfg = "exec"),
         "_lay_out": attr.label(default = "//bazel:lay_out.sh", allow_single_file = True),
+        # check_antt.sh holds antt to it, so a build that was to ask two kernels can't pass with one.
+        "_second_kernel": attr.label(default = "//bazel:second_kernel"),
     },
 )
 

@@ -321,6 +321,14 @@ the_release_profile() {
       -p antt-tree -p antt-values -p antt-refiner -p antt-tactics -p antt-elab --lib -- -D warnings)
     echo "== the crates that Rattle links compile as Rattle builds them, without a warning (${AS_RATTLE[*]})"
     "${AS_RATTLE[@]}"
+    if [[ -n "$OF_A_KERNEL" ]]; then
+      # Rattle's antt asks the proved kernel after each yes, unless its build is told otherwise (rattle/README.md, "Two kernels").
+      # So there antt-elab is compiled with the flag of tools/cfg/recheck.toml, over the proved kernel's crates.
+      AS_RATTLE=(cargo clippy --release --config tools/cfg/recheck.toml -p antt-proved-wide -p antt-proved-store -p antt-proved-kernel -p antt-proved
+        -p antt-elab --lib -- -D warnings)
+      echo "== and with the second kernel, as Rattle asks it (${AS_RATTLE[*]})"
+      "${AS_RATTLE[@]}"
+    fi
   fi
 
   if [[ -n "$API_MISUSE" ]]; then

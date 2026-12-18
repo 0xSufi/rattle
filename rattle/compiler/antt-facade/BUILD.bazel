@@ -46,6 +46,7 @@ rust_library(
         "parsed",
         "parts",
         "linking",
+        "memory",
         "pieces",
         "terms",
     ]

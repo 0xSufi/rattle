@@ -20,6 +20,7 @@ mod imports;
 mod interface;
 mod levels;
 mod library;
+mod memory;
 mod module;
 mod order;
 mod outline;

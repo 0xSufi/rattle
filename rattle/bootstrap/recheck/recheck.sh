@@ -11,6 +11,8 @@
 #
 # With MIR and LISTING set, to the whole paths of a file of the program's MIR and of compiler/cli/listing's
 # executable, it also checks that the proof is of that MIR. With OUTPUT set to -, it only checks.
+#
+# antt-core asks both of antt's kernels. KERNEL=new asks the main one alone, which is faster, and no release's check.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -36,7 +38,7 @@ mkdir src claim quoted
 
 # Excluded middle and choice are declared in antt's own library. The last step fails if anything uses them.
 core() {
-  "$ANTT_CORE" --kernel "${KERNEL:-new}" -j "$JOBS" "${limits[@]}" --arena-nodes 4000000000 \
+  "$ANTT_CORE" --kernel "${KERNEL:-both}" -j "$JOBS" "${limits[@]}" --arena-nodes 4000000000 \
     --allow-native-ext nat,char,string --allow-axioms Prim.Axiom.lem,Prim.Axiom.ac "$@"
 }
 

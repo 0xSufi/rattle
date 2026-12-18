@@ -4,7 +4,7 @@
 -- Modified by Anthropic, 2026-12-15
 
 -- Divisibility, the least factor and primes of native numbers, by computing: `prime 101 refl`.
--- Trial division, which reaches to about 10 ^ 15 within the step limit, and to about 10 ^ 12 under `antt-core`'s default kernel.
+-- Trial division, which reaches to about 10 ^ 15 within the step limit, and to about 10 ^ 12 under the proved kernel, which `antt-core` asks.
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∣◌, ◌≤◌
 from native.Bool use eqb, leb, ltb
 from native.Nat use

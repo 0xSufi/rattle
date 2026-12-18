@@ -72,6 +72,24 @@ bazel test //compiler:proved //compiler:verdicts   # the compiler's own proofs
 
 The `rattle` executable checks these proofs itself, and it is not verified since it links AnTT and musl. You can [recheck the backend's proofs](bootstrap/recheck/README.md) with AnTT alone.
 
+## Two kernels
+
+AnTT has [two kernels](../antt/docs/overview.md), and Rattle asks both. Whenever the main kernel accepts a step of a proof, the proved kernel checks that step again, so a proof passes only if both accept it. This holds for the AnTT inside `build/rattle`, and for the `antt` that Bazel builds for its rules. The second kernel is slower and has limits of its own. If it meets one on a step that the main kernel accepted, the proof is not accepted, and the error is a limit and not a refusal. Two notes:
+
+- `RATTLE_SHOW_KERNELS=1` has `rattle` end each check with a line on standard error, such as `KERNELS agree on 5120 checks; the second took 80211 steps`, or one that says that this compiler asks one kernel alone. Under Bazel, which gives a step none of your variables, `--define=show_kernels=on` sets it. Without it a passing build prints nothing about the kernels. A line that begins with `KERNELS` and names an item is printed either way, and says where the two differed.
+- Bazel's rules for AnTT libraries print that line for each library, and fail if `antt` doesn't.
+
+Checking with the main kernel alone is faster, but it is not what a release is checked with. You have to ask for it by name:
+
+- `RATTLE_SECOND_KERNEL=off ./bootstrap.sh` leaves the second kernel out of `build/rattle`, and says so at both ends of its run. Any value but `on` and `off` is refused.
+- `bazel build --define=second_kernel=off …` leaves it out of the `antt` that Bazel builds, and each library's check then says that one kernel checked it. This doesn't change `build/rattle`.
+
+Stage 0's `antt`, which only builds stage 1, asks the main kernel alone. [Rechecking](bootstrap/recheck/README.md) asks both through `antt-core`.
+
+## A bound on memory
+
+While `rattle` checks proofs, it watches how much memory its process holds. Past nine tenths of the machine's memory, or of the container's, it stops with exit status 3 and a line that begins with `error: out of room`. That is no verdict: nothing was accepted and nothing was refused. Run it again with more memory or fewer threads. `RATTLE_PROCESS_MEMORY=15GiB` (a count of `MiB` or `GiB`) sets another bound, and a value that can't be read fails the check. Under Bazel, `--define=process_memory=15GiB` sets it for every step. Use it to check code that you don't trust on a large machine, as [the threat model](docs/THREAT_MODEL.md) describes.
+
 ## Layout
 
 | Folder | Contents |

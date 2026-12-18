@@ -44,7 +44,7 @@ Paths are from AnTT's folder. What AnTT has today is in `docs/overview.md`.
     AnTT's content hashes, for checkers outside AnTT (`docs/export-format.md`); its library uses the
     public API of `antt-terms` and antt-text's hashes alone (its command also links the front ends, to make a session from
     core files or from a library's sources);
-  - `crates/antt-core/` — the program `antt-core`, in which the proved kernel checks finished files again with no elaborator (`docs/core-checker.md`);
+  - `crates/antt-core/` — the program `antt-core`, in which both kernels check finished files again with no elaborator (`docs/core-checker.md`);
   - `crates/antt-cli/` — the commands of `antt` (`antt help` lists them), as a library;
   - `crates/antt/` — the program `antt`, and the fixture gate.
 - `lib/` — the surface library `std` (`Path`, `Identity`, …) and five more in its folders (`native`, `native-text`, `reals`, `reals-classical`, `solver`): library trees per `docs/packaging.md` §2.2,

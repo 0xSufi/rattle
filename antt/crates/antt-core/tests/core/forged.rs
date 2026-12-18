@@ -104,6 +104,27 @@ fn a_body_that_meets_a_limit_is_named_and_the_rest_is_checked() {
             ],
         );
     }
+    // (with no `--kernel` each run has its own count, below its own line)
+    let args = ["--step-limit", "5000", &dir.at("c")];
+    super::ends(
+        &args,
+        3,
+        &[
+            "kernel: new\n",
+            "kernel: proved\n",
+            "4 checks met a limit, 2 in the run of the main kernel and 2 in the run of the proved kernel",
+        ],
+    );
+    let (_, printed) = core(&args);
+    assert!(!printed.contains("passed"), "{printed}");
+    let (first, second) = printed.split_once("\nkernel: proved\n").expect("two runs");
+    for run in [first, second] {
+        assert_eq!(
+            run.matches("\nnot checked: in the check of ").count(),
+            2,
+            "{run}"
+        );
+    }
 }
 
 #[test]

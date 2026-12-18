@@ -1,8 +1,8 @@
 # `antt-core`: a checker with no elaborator
 
-`antt-core` has the proved kernel (`kernels/proved`, `kernel/proved.md`) check finished items again, from an empty kernel, and prints what a theorem states and rests on.
-So it is a second check, though not an independent one, of `antt check`, whose verdicts are the main kernel's (`kernels/judge`).
-With `--kernel new` the main kernel checks them in its place, and with `--kernel both` each does. "The kernel" below is the one that was chosen.
+`antt-core` has both kernels check finished items again, each from an empty kernel: the main one (`kernels/judge`, which `--kernel` calls `new`) and then the proved one (`kernels/proved`, `kernel/proved.md`). It prints what a theorem states and rests on.
+So it is a second check, though not an independent one, of `antt check`, whose verdicts are the main kernel's.
+With `--kernel proved` or `--kernel new` that kernel checks alone. "The kernel" below is each one that was chosen.
 It links no part of the elaborator, its cache or its loader; the gate holds it to that. `antt check` does not call it.
 A program that links the elaborator gets the second check while it runs if it is built by `tools/cfg/recheck.toml`; the theorem doesn't cover that.
 
@@ -26,7 +26,7 @@ So a build in steps wants every step's whole files; libraries that are shipped a
 
 | option | |
 |---|---|
-| `--kernel proved\|new\|both` | which kernel checks; the proved one by default, which runs on Linux alone. `both` reads the inputs twice, for the main kernel and then for the proved one, whose run is printed; it passes only if both pass, and the inputs must not change meanwhile. If the option is given, a line `kernel: …` begins each run |
+| `--kernel both\|proved\|new` | which kernels check; `both` by default. `both` reads the inputs twice, for the main kernel and then for the proved one, whose run is printed; it passes only if both pass, and the inputs must not change meanwhile. A line `kernel: …` begins each run, whether the option is given or not, so what is printed says which kernels checked. Under `both` a refusal or a limit says in whose run it came, and the first one ends the program, so the proved kernel is not asked about what the main one refused. A sealed body that meets a limit (`-j` below) is counted for its run and ends nothing: the other kernel still checks, and the last line says how many each run left. Where the proved kernel meets a limit that the main one did not (`kernel/proved.md`, "Where it differs from `antt-judge`"), the status is 3 and nothing has passed: raise the limits, or ask the main kernel alone by `--kernel new`. The proved kernel runs on Linux alone, so elsewhere a call has to say `--kernel new`. `both` takes the time of the two runs. It needs more memory than either: `--process-memory` counts the whole process, and so what the first run left with the allocator |
 | `--show NAME` | (the kernel's name, as `antt print` shows it) prints the definition's statement, after all that the statement mentions, directly or not; then what the body rests on. It does not print the body. The kernel's definitions that an input can name (`Prim.Fiber`, `Prim.IsContr` and `Prim.Equiv`) are named, not printed |
 | `--allow-axioms NAME,…` | the items with no proof that you accept; each one in use is printed with all that it mentions |
 | `--hashes` | in place of each item that `--show` or an axiom would print, a line `-- content hash of NAME: …` (`export-format.md`): for a definition the hashes of its interface and its body, for a shown statement that of its term. A hash covers the item's own terms and other items by name, so compare all lines |
@@ -44,7 +44,7 @@ No project file is read: extensions and axioms come by these options alone, and 
 - Each name after `--show` is defined, and all that was printed is whole (under `--hashes`, as hashes), but for a sealed body of over 5,000,000 nodes, with its type, that no other check used and no axiom's statement reaches: a line says that it is left out, and the theorem holds whatever that body is. Under `--show` the kernel gets such a body last. If a later input names it or its symbol, it counts as used; if a check asks for one sooner, all is checked again and all count as used. Where a used body, a statement or a declaration is left out, the line that `--hashes` prints stands in its place, the status is 3, and the last line begins `antt-core: all was accepted` if nothing else is wrong.
 - Unless under `new`: by the proved kernel's own tables it holds every item, took nothing on trust, and lacks no body but for the allowed axioms; and below a shown definition it lacks none but those after `axioms:`.
 
-The last line is then `passed`. Status 1 is a refusal, whose kind is that of the kernel that refused (the two name a few otherwise), or inputs that can't be taken as they are written, 2 a wrong call or a file that could not be read, 3 a limit; any other is a fault of the program.
+The last line is then `passed`: under `both`, each kernel that a line `kernel: …` names has passed. Status 1 is a refusal, whose kind is that of the kernel that refused (the two name a few otherwise), or inputs that can't be taken as they are written, 2 a wrong call or a file that could not be read, 3 a limit, in either kernel's run; any other is a fault of the program.
 A refusal names the item and the kind of fault. It says more only where scope or the shape of a declaration shows it; `antt check` of the same core text says where and why.
 
 ## What it does not say
@@ -60,7 +60,7 @@ A refusal names the item and the kind of fault. It says more only where scope or
 
 For `passed` and the names of the axioms: the kernel, with what its page lists (`kernel/proved.md`, `kernel/judge.md`); the enabled extensions, with `num-bigint`; this crate; antt-bytes' `straight.rs`, which rewrites each item from a file's bytes for the kernel, with `wire.rs` and the tags of `items.rs`; the names and number of the built-in definitions in antt-terms' `prelude.rs`, and the two functions of antt-text's `door.rs` that number items; rustc, std and the allocator. A text is first written as a file's items. The main kernel may check the type and the body of a seal that something opens apart, and then gets the body again, on trust, to keep. Under the main kernel the built-in texts must also be read rightly (below), which rests on the next list.
 For what is printed, also: the session's arena and tables, and what it derives from a data declaration; `door/write.rs`; the printer of core text with its spelling of names; and for content hashes `digest.rs` with antt-bytes' `hash.rs`. An item that is to be printed is rewritten once more, the session reads that, and what `door/write.rs` makes of the reading must be the same bytes. The two writings differ in the names of variables, the order of nodes, and nodes that nothing reaches.
-Under `both` a wrong yes needs a fault in each kernel, or in the rest of those lists, which the two runs share. The proved kernel was ported from the main one, so they may share a fault where its proof is silent.
+Under `both`, the default, a wrong yes needs a fault in each kernel, or in the rest of those lists, which the two runs share. The proved kernel was ported from the main one, so they may share a fault where its proof is silent.
 An input that names one of the session's own four definitions for `coe` and `hcom` at `V` and composite types is refused.
 The parser of texts is not trusted for soundness: what it misreads, the kernel checks as read, and that is what is printed.
 

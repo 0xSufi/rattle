@@ -1,6 +1,7 @@
 # Copyright 2026 Anthropic PBC
 # SPDX-License-Identifier: Apache-2.0
 
+load(":choice.bzl", "choice")
 load(":limits.bzl", "LIMITS", "limit")
 load(":logic.bzl", "logic")
 load(":proofs.bzl", "checked_logic")
@@ -10,6 +11,24 @@ label_flag(
     name = "rattle",
     build_setting_default = "//:bootstrapped",
     tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+# antt asks its proved kernel after each yes of its main one, in the antt that the rules run and in whatever
+# links //compiler/antt-facade. `--define=second_kernel=off` builds both with the main kernel alone. That is faster,
+# and no release's build. build/rattle has its own antt, which RATTLE_SECOND_KERNEL chooses for bootstrap.sh.
+choice(
+    name = "second_kernel",
+    values = [
+        "on",
+        "off",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "has_one_kernel",
+    flag_values = {":second_kernel": "off"},
     visibility = ["//visibility:public"],
 )
 

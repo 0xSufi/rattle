@@ -19,6 +19,19 @@ FLAGS = RUSTC_FLAGS + [
     "-Clink-arg=-Wl,--build-id=sha1",
 ]
 
+# Whatever antt's main kernel accepts, its proved one checks too, and its refusal counts, as in antt's own
+# tools/cfg/recheck.toml. Of antt's crates, antt-elab alone reads the flag. `--define=second_kernel=off` leaves it out.
+SECOND_KERNEL = select({
+    "%{has_one_kernel}": [],
+    "//conditions:default": ["--cfg=antt_recheck"],
+})
+
+# What a crate's command line has after FLAGS. The last flag wins.
+OWN_FLAGS = {
+    "appendvec": ["-Cdebug-assertions=on"],
+    "elab": SECOND_KERNEL,
+}
+
 LIBRARIES = {
     "appendvec": ["//third_party/libc"],
     "bytes": [":antt_appendvec"],
@@ -40,7 +53,7 @@ LIBRARIES = {
         ":antt_ide",
         ":antt_judge",
         ":antt_matches",
-        # Only a build with --cfg=antt_recheck uses this one.
+        # Only a build with --cfg=antt_recheck uses this one. SECOND_KERNEL says which builds have it.
         ":antt_proved",
         ":antt_refiner",
         ":antt_tactics",
@@ -132,8 +145,7 @@ SHARED_FILES = {
         ) + SHARED_FILES.get(crate, []),
         crate_root = "%s/src/lib.rs" % FOLDERS[crate],
         edition = "2024",
-        # The last flag wins.
-        rustc_flags = FLAGS + (["-Cdebug-assertions=on"] if crate == "appendvec" else []),
+        rustc_flags = FLAGS + OWN_FLAGS.get(crate, []),
         version = "0.0.0",
         deps = deps,
     )
