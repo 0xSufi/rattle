@@ -137,6 +137,12 @@ fn get_or_insert_with(item: &mut Option<u8>)
     ) /= 2;
 }
 
+fn inspect(item: Option<u8>) -> Option<u8>
+    ensures { result ≡ item }
+{
+    item.inspect(|_n: &u8| {})
+}
+
 fn and(item: Option<u8>, other: Option<bool>) -> Option<bool>
     ensures { result ≡ elim item [ Some _ ↦ other | None ↦ None ] }
 {
