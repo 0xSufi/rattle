@@ -1,0 +1,22 @@
+# The narrowing casts of each library of antt outside its kernels: tools/cast-audit/cast_audit.py holds each to its row.
+# crate, class (docs/narrowing-casts.md), how it is held, the casts that clippy reports, the excuses (`expect(clippy::cast_...)`).
+# Written by `cast_audit.py --write`; the class and `clean` or `counted` are set by hand.
+antt-appendvec    A  counted     5    0
+antt-bytes        A  clean       0    1
+antt-cli          C  counted     7    0
+antt-core         A  clean       0    0
+antt-elab         B  counted   738    0
+antt-export       A  clean       0    0
+antt-formats      A  clean       0    0
+antt-ide          C  counted     1    0
+antt-lsp          C  counted    11    0
+antt-matches      B  counted    26    0
+antt-meter        C  clean       0    0
+antt-native       A  clean       0    1
+antt-process-sys  C  clean       0    0
+antt-refiner      B  counted   377    0
+antt-tactics      C  counted   293    0
+antt-terms        A  clean       0    5
+antt-text         A  clean       0    0
+antt-tree         B  clean       0    1
+antt-values       B  counted   247    0

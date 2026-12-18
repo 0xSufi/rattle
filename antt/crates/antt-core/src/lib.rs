@@ -7,6 +7,15 @@
 //! Exit status 0 says: every item of those texts and files was checked, and there was one; no axiom is used that `--allow-axioms` does not name; no file that was read says that
 //! something is missing; each name after `--show` is defined; all that was printed is whole, but for large bodies that no other check used and no axiom's statement reaches (under `--hashes` no text is printed). It does not say that a project is accepted: a module that antt refused may have no file, or an old one.
 #![forbid(unsafe_code)]
+// A count is never cut to fewer bits without a word here (docs/narrowing-casts.md): outside the tests a narrowing `as` does not compile.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss
+    )
+)]
 
 mod built_in;
 mod direct;
@@ -286,7 +295,8 @@ fn begin(asked: &Asked, stack: StackBudget, kernel: &str, more: More) -> Result<
     limits = asked.steps.map_or(limits, |n| limits.with_max_steps(n));
     limits = asked.bytes.map_or(limits, |n| limits.with_max_bytes(n));
     if let Some(n) = asked.nodes {
-        let n = n.clamp(1 << 16, u64::from(SCRATCH) - 1) as usize;
+        // (as a size: it is below 2³²)
+        let n = usize::try_from(n.clamp(1 << 16, u64::from(SCRATCH) - 1)).unwrap_or(usize::MAX);
         limits = limits.with_arena(ArenaCapacity::with_nodes(n));
     }
     let mut g = Globals::try_with_limits(limits).map_err(|e| (3, e.to_string()))?;
@@ -311,7 +321,9 @@ fn begin(asked: &Asked, stack: StackBudget, kernel: &str, more: More) -> Result<
     };
     // (a pool counts how many of the usual stacks fit under `ulimit`)
     let usual = stack.bytes().div_ceil(antt_terms::STACK_BYTES);
-    let helpers = Pool::new((asked.jobs.unwrap_or(1) as usize - 1) * usual).helpers() / usual;
+    // (at most 1024: `asked`)
+    let jobs = usize::try_from(asked.jobs.unwrap_or(1)).unwrap_or(1024);
+    let helpers = Pool::new((jobs - 1) * usual).helpers() / usual;
     Ok((g, Pool::new(helpers), far, proved))
 }
 
@@ -627,7 +639,10 @@ pub fn run(more: More) -> ! {
             ),
         ))
     };
-    let bytes = (asked.stack).map_or(antt_terms::STACK_BYTES, |it| it as usize);
+    // (a stack that no size of this machine says is one that no thread gets)
+    let bytes = (asked.stack).map_or(antt_terms::STACK_BYTES, |it| {
+        usize::try_from(it).unwrap_or(usize::MAX)
+    });
     let thread = std::thread::Builder::new().stack_size(bytes);
     let ended = antt_meter::run(thread, most, over, move |_| {
         let stack = StackBudget::at_thread_entry(bytes);

@@ -93,6 +93,9 @@ Paths are from AnTT's folder. What AnTT has today is in `docs/overview.md`.
 - `tools/limit-ladder/` — runs texts that are right (the accept fixtures; `lib`, the ports, Rattle's logic) under ladders of
   small limits, and fails if AnTT calls one refused: under a limit a right text ends in 0 or in 3. It carries its controls, so that
   a sweep which checked nothing fails too. The gate runs only its own cases; a run needs a build with debug assertions.
+- `tools/cast-audit/` — counts, from clippy's own findings, the casts outside the kernels that can cut a number to fewer bits, and holds
+  each crate to its row of `counts.txt`: a count may fall and never rise, and a crate that is marked clean has none (`docs/narrowing-casts.md`).
+  The gate runs its own cases, and `--check` in a lane of its own.
 - `tools/own-library-paths/` — writes the `use` paths of a project's texts whole, `from c.Top use T` for `from Top use T`, for the
   rule that looks a path's first name up in the module that writes it. It needs no antt. The gate runs its own cases, and its
   `--check` over AnTT's folder except `mathlib/`.
@@ -119,6 +122,7 @@ FMT_CHECK=1 ./devloop.sh   # check formatting instead of rewriting it (reviewers
 tools/nesting-floor/floor.py BINARY 112000 --edge   # on a RELEASE build, which the gate does not make: how deep a nest of recursive calls it admits (a minute or two)
 tools/paste-back/paste_back.py --antt BINARY --tree . --out OUT_DIR signatures goals refusals   # not part of the gate: what antt prints, pasted back where it was printed (tools/paste-back/README.md; ten minutes at 12 jobs)
 tools/long-mismatches/long_mismatches.py --antt BINARY --whole-antt UNCAPPED --tree . --out OUT_DIR plant   # not part of the gate: long type mismatches, made by planted slips, and whether each refusal shows where its sides differ (tools/long-mismatches/README.md)
+tools/cast-audit/cast_audit.py --list antt-elab   # the narrowing casts of one crate as clippy finds them, each with its file, line and types; --check holds every crate to tools/cast-audit/counts.txt, as the gate does (docs/narrowing-casts.md)
 tools/limit-ladder/limit_ladder.py fixtures --antt BINARY --work OUT_DIR   # not part of the gate: every accept fixture under a ladder of step limits; `projects` in its place: lib, the ports and Rattle's logic under ladders of three limits (tools/limit-ladder/README.md)
 
 cargo run -p antt -- check FILE          # check a file of definitions (.antt: surface language, and then a module of a library that an antt-project.json above it names, or else the nearest one in or above the working directory: docs/packaging.md §2.2; .core.antt: core format; -j N: up to N threads, for checking a core file's items; a long surface file's proofs go to idle jobs, and up to N modules go side by side, on threads (the modules of DIR's libraries; the modules that FILE's imports reach): docs/parallelism.md; --timings: per-item rows and phases, core files only (for a surface file use `report`); --step-limit N: the most kernel steps one item may take, also for print/nf/type/report; --memory-limit SIZE: the most memory one item's values may take, a whole number with its unit, as in 16GiB or 512MiB (default 8GiB), for the same commands; the cache stays on under both: a cached module states the limits it was checked under, and serves a run that has the same step limit and at least that memory limit (that very one, if its check met it): docs/packaging.md §4.3a)

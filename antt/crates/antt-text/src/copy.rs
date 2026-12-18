@@ -17,6 +17,7 @@ use antt_terms::StackBudget;
 use antt_terms::interval::{Cof, CofF, CofVar, Holds, I, ILvl};
 use antt_terms::level::LevelParam;
 use antt_terms::published::{Items, Showing};
+use antt_terms::store::count32;
 use antt_terms::syntax::{
     Args, ConRef, DefId, Fields, LevelArgs, Name, RecordId, SortRef, Terms, Tm, TmId,
 };
@@ -605,7 +606,7 @@ pub fn as_a_part(
         Tm::Proj(_, f) => Some(ts.name_str(f)),
         _ => None,
     });
-    Some((level as u32, labels.collect()))
+    Some((count32(level), labels.collect()))
 }
 
 impl<F: Fn(usize, &str) -> bool> Variables for F {
@@ -1674,7 +1675,7 @@ impl<'g> Copier<'g> {
         // (after the context's variables, which give way to none: [`Copier::collect_fixed_names_and_labels`])
         (0..labels.len()).for_each(|i| taken.reserve_quiet(&labels[i]));
         // (a binder of the telescope that nothing mentions is written without its name, and hides all the same)
-        let telescope = ((keep.len() - scope.len()) as u32, leading as usize);
+        let telescope = (count32(keep.len() - scope.len()), leading as usize);
         let as_decided = AsDecided { keep: &keep, known };
         // (hidden throughout the term: the telescope's binders, and the variables that were bound after `scope`)
         let hidden: Vec<Arc<str>> = keep[scope.len()..].iter().chain(later).cloned().collect();
@@ -1818,7 +1819,7 @@ impl<'g> Copier<'g> {
             return Some((term, noted.0));
         }
         let in_hand = |level: u32| scope.1.telescope(level as usize).is_some();
-        let hindered = |it: &Term| crate::show::shows_a_hindrance(it, &|l| hidden(l as u32));
+        let hindered = |it: &Term| crate::show::shows_a_hindrance(it, &|l| hidden(count32(l)));
         let may_be_hindered = hindered(&by_the_rule.0);
         let read =
             |(term, noted): &(Term, Noted)| match term.for_a_trial(noted, [&in_hand, &hidden]) {
@@ -2804,7 +2805,7 @@ fn written_alike(ts: &Terms, (a, below): (TmId, u32), b: TmId) -> bool {
 /// Marks in `told` the level parameter that `l` is, if it is one and nothing more.
 fn mark_bare(l: &antt_terms::level::Level, told: &mut [bool]) {
     for (i, t) in told.iter_mut().enumerate() {
-        *t |= *l == antt_terms::level::Level::param(antt_terms::level::LevelParam(i as u32), 0);
+        *t |= *l == antt_terms::level::Level::param(antt_terms::level::LevelParam(count32(i)), 0);
     }
 }
 
@@ -2833,7 +2834,7 @@ pub fn implicits_told(
         };
         let waits_for_another = |i: usize| {
             let names =
-                |m: usize| (types.get(i)).is_none_or(|a| occurs(ts, *a, (i - m - 1) as u32));
+                |m: usize| (types.get(i)).is_none_or(|a| occurs(ts, *a, count32(i - m - 1)));
             (k + 1..i).any(|m| told_at[m] > i && names(m))
         };
         let tells_it = |i: &usize| {
@@ -2844,7 +2845,7 @@ pub fn implicits_told(
         let comes_in_time = |j: &usize| {
             let mut open = vec![k];
             (k + 1..*j).all(|i| {
-                let names = |a: &TmId| open.iter().any(|o| occurs(ts, *a, (i - o - 1) as u32));
+                let names = |a: &TmId| open.iter().any(|o| occurs(ts, *a, count32(i - o - 1)));
                 let left_out = matches!(&marked[i], Some((it, true)) if !it.instance);
                 if left_out || !types.get(i).is_none_or(names) {
                     return true;
@@ -3091,9 +3092,9 @@ impl Walk<'_, '_> {
         let telling: Vec<usize> = (0..args.len()).filter(tells).collect();
         let by_a_field = |p: usize, k: usize| {
             con.kinds[k] != antt_terms::data::FieldKind::Ext
-                || occurs(ts, ts.field(con.fields, k).1, (n + k - 1 - p) as u32)
+                || occurs(ts, ts.field(con.fields, k).1, count32(n + k - 1 - p))
         };
-        let by_a_parameter = |p, q| occurs(ts, ts.field(d.params, q).1, (q - 1 - p) as u32);
+        let by_a_parameter = |p, q| occurs(ts, ts.field(d.params, q).1, count32(q - 1 - p));
         let told = |p: usize| {
             telling.iter().any(|k| by_a_field(p, *k)) || (p + 1..n).any(|q| by_a_parameter(p, q))
         };
@@ -3202,7 +3203,7 @@ impl Walk<'_, '_> {
         for (k, con) in d.cons.iter().enumerate() {
             let c = ConRef {
                 data: sort.data,
-                con: k as u32,
+                con: count32(k),
             };
             let positions = (self.of.telescopes.as_ref()).and_then(|of| of(Referent::Con(c)));
             // (the second: which of them are hypotheses of fields of another type of the block)
@@ -3353,7 +3354,7 @@ impl Walk<'_, '_> {
 
     /// The word of the node that is made next is written behind `Prim`, and that behind `package` if it is hidden too.
     fn goes_behind_prim(&mut self, names: &Names) {
-        self.is_behind_prim(names, NodeId(self.nodes.len() as u32));
+        self.is_behind_prim(names, NodeId(count32(self.nodes.len())));
     }
 
     /// [`Self::goes_behind_prim`], of `node`.
@@ -3589,7 +3590,7 @@ impl Walk<'_, '_> {
         let k = args.len().checked_sub(1 + i.0 as usize)?;
         let telescope = self.of.telescopes.as_ref()?(Referent::Def(d))?;
         let mut of_it = (k + 1..args.len())
-            .filter(|j| occurs(ts, types[*j], (j - k - 1) as u32))
+            .filter(|j| occurs(ts, types[*j], count32(j - k - 1)))
             .peekable();
         let waits =
             |j| is_the_type_of(ts, (&telescope, &types), k, j) && self.waits(names, args[j], left);
@@ -3825,8 +3826,8 @@ impl Walk<'_, '_> {
         let fields = self.of.items.record(record)?.fields;
         let k = (0..fields.len()).find(|k| self.ts.field(fields, *k).0 == f)?;
         // (The question is asked for the look that it notes: what is printed now hangs on the record's declaration.)
-        _ = (self.of.telescopes.as_ref()?)(Referent::Field(record, k as u32));
-        Some((k as u32, self.ts.field(fields, k).1))
+        _ = (self.of.telescopes.as_ref()?)(Referent::Field(record, count32(k)));
+        Some((count32(k), self.ts.field(fields, k).1))
     }
 
     /// Whether antt reads `r.g` as `r.m.g`: the declared types tell which declared record `r` is of, that record opens `m`, and has
@@ -4085,7 +4086,7 @@ impl Walk<'_, '_> {
                 named[bound] = x;
                 (bound, rest) = (bound + 1, under);
             }
-            let missing = (named.len() - bound) as u32;
+            let missing = count32(named.len() - bound);
             if missing == 0 {
                 continue;
             }
@@ -4277,7 +4278,7 @@ impl Walk<'_, '_> {
 
     /// The node that is made next is one of which [`crate::show::Syntax::Surface`] leaves something out (`show::Term`'s `quiet`).
     fn the_next_node_is_quiet(&mut self) {
-        self.quiet.push(NodeId(self.nodes.len() as u32));
+        self.quiet.push(NodeId(count32(self.nodes.len())));
     }
 
     /// Of a part of the term that was just copied, the nodes `first..=last`, under `names`: whether the text fixes each variable that is
@@ -4445,7 +4446,7 @@ impl Walk<'_, '_> {
         let named = at < self.given
             && !self.written.cannot_be_written(level)
             && self.written.written(level, &names[at]);
-        named.then(|| Tm::Var(antt_terms::syntax::Ix((names.len() - 1 - at) as u32)))
+        named.then(|| Tm::Var(antt_terms::syntax::Ix(count32(names.len() - 1 - at))))
     }
 
     /// Whether the text of `u`, which the constructor `c` heads, fixes the type of `u`: the data type has no parameter, no level parameter
@@ -4840,7 +4841,7 @@ impl Walk<'_, '_> {
                 _,
             ) => {
                 // (a head whose level arguments are left out was noted just now)
-                let quiet = |head: usize| self.quiet.last() == Some(&NodeId(head as u32));
+                let quiet = |head: usize| self.quiet.last() == Some(&NodeId(count32(head)));
                 let heard = !ls.is_empty() && !spine.is_some_and(|(head, _)| quiet(head));
                 let (allowed, fixity) = as_an_operator(r);
                 (r.text(), allowed && !heard, fixity)
@@ -4921,7 +4922,8 @@ impl Walk<'_, '_> {
         let parts: Vec<Arc<str>> = parts.map(Arc::from).collect();
         let operator = crate::show::Operator::named(written, fixity);
         self.parts.extend(parts);
-        self.infix.push((NodeId(self.nodes.len() as u32), operator));
+        self.infix
+            .push((NodeId(count32(self.nodes.len())), operator));
     }
 
     /// The surface language reads a name that is spelled like a part of an operator in use as that part, or refuses it. So if the copy uses such a
@@ -5002,8 +5004,12 @@ impl Walk<'_, '_> {
         {
             return;
         }
-        self.quiet.push(NodeId(written as u32));
-        (self.quiet).extend(applications[..parameters].iter().map(|a| NodeId(*a as u32)));
+        self.quiet.push(NodeId(count32(written)));
+        (self.quiet).extend(
+            applications[..parameters]
+                .iter()
+                .map(|a| NodeId(count32(*a))),
+        );
         let parameters = self.vague.partition_point(|v| v.node <= head)
             ..self.vague.partition_point(|v| v.node < end);
         self.vague[parameters]
@@ -5159,7 +5165,7 @@ impl Walk<'_, '_> {
             && (self.lent()).any(|o| o.head == OpenedHead::Lent && o.name == name)
         {
             return Ref {
-                past: names.held_from(first, self.scope) as u32,
+                past: count32(names.held_from(first, self.scope)),
                 name,
                 private: false,
                 rooted: false,
@@ -5218,7 +5224,7 @@ impl Walk<'_, '_> {
                 && self.of.hides_the_prelude.is_some()
                 && !word.contains(['.', crate::atoms::HOLE])
                 && !self.is_hidden_from_the_prelude(names, word))
-            .then_some(Spelling::From((name.len() - word.len()) as u32))
+            .then_some(Spelling::From(count32(name.len() - word.len())))
         };
         let otherwise = (lent.map(|o| Spelling::As(o.name.clone())))
             .or(otherwise)
@@ -5422,7 +5428,7 @@ impl Walk<'_, '_> {
             (self.ts.get(ty), &self.of.declared_here)
             && declared_here(sort.data)
         {
-            self.in_faces.push(NodeId(self.nodes.len() as u32));
+            self.in_faces.push(NodeId(count32(self.nodes.len())));
         }
     }
 
@@ -5648,7 +5654,7 @@ impl Walk<'_, '_> {
             .iter()
             .position(|(e, at)| *e == d && **at == *levels)?;
         let index = names.len() - 1 - (self.given + nth);
-        Some((self.ts).add(Tm::Var(antt_terms::syntax::Ix(index as u32))))
+        Some((self.ts).add(Tm::Var(antt_terms::syntax::Ix(count32(index)))))
     }
 
     /// `t` with that variable at its head, if `t` is such a definition or a whole application of one.
@@ -5729,7 +5735,7 @@ impl Walk<'_, '_> {
     /// The node that is made next has these fields in a mark, each with its place among the node's fields.
     #[inline(never)]
     fn mark_the_fields(&mut self, private: impl IntoIterator<Item = (u32, Arc<str>)>) {
-        let next = NodeId(self.nodes.len() as u32);
+        let next = NodeId(count32(self.nodes.len()));
         let marked = |(k, whole)| (next, k, Self::marked(whole));
         self.marked_fields.extend(private.into_iter().map(marked));
     }
@@ -5939,7 +5945,7 @@ impl Walk<'_, '_> {
             binders.push(x);
             body = b;
         }
-        let at = at.map(|(names, beneath)| (names, beneath + binders.len() as u32));
+        let at = at.map(|(names, beneath)| (names, beneath + count32(binders.len())));
         let mut shown = body;
         while let Some(meant) =
             (self.meant(at, shown, false)).or_else(|| self.component_meant(shown))
@@ -6061,7 +6067,7 @@ impl Walk<'_, '_> {
             return self.with_its_cases_written_out(t);
         };
         let ts = self.ts;
-        let function = ts.add(Tm::Var(antt_terms::syntax::Ix(names.len() as u32)));
+        let function = ts.add(Tm::Var(antt_terms::syntax::Ix(count32(names.len()))));
         self.local_functions.push((function, name));
         Some((args.into_iter()).fold(function, |f, x| ts.add(Tm::App(f, x))))
     }
@@ -6085,7 +6091,7 @@ impl Walk<'_, '_> {
         };
         // (an index that no variable has, one for each name)
         let nth = (self.local_functions.iter()).position(|it| it.1.0 == named.name)?;
-        Some(self.add(Node::Var(u32::MAX - nth as u32, named)))
+        Some(self.add(Node::Var(u32::MAX - count32(nth), named)))
     }
 
     /// If `call`'s function was declared under some of the blocks that the place lies in: how many of its level arguments and of its arguments
@@ -6120,7 +6126,7 @@ impl Walk<'_, '_> {
                 _ => return Err(()),
             }
         }
-        let own = |j: usize| own_level(&self.of.level_bounds, j as u32);
+        let own = |j: usize| own_level(&self.of.level_bounds, count32(j));
         if (0..levels).any(|j| call.levels[j] != own(j)) {
             return Err(());
         }
@@ -6157,7 +6163,7 @@ impl Walk<'_, '_> {
         // stand beneath the path type's own dimension, and mention it not.)
         let of_the_context = |arg: &ShownArg| {
             let beneath = names.len() + arg.beneath as usize;
-            let bound = beneath.saturating_sub(self.given) as u32;
+            let bound = count32(beneath.saturating_sub(self.given));
             self.free.past(self.ts, arg.body).0 as usize <= beneath
                 && (self.free.of(self.ts, arg.body, bound).0.first()).is_none_or(|i| *i >= bound)
         };
@@ -6199,7 +6205,7 @@ impl Walk<'_, '_> {
         let spine = self.last_spine.get();
         let (from, mut passed) = (self.nodes.len(), 0);
         if own.is_some() {
-            (self.for_a_trial.at_the_blocks).push(NodeId(from as u32));
+            (self.for_a_trial.at_the_blocks).push(NodeId(count32(from)));
         }
         let (first, item, shown): (usize, Item, Box<[Level]>) = match own {
             Some((own_levels, variables, r)) => (
@@ -6235,7 +6241,7 @@ impl Walk<'_, '_> {
         for (at, arg) in args.iter().enumerate().skip(first) {
             if let Some((_, mark)) = fold.take_if(|(given, _)| *given == at) {
                 (self.in_a_fold, self.left) = (false, left);
-                f = self.with_a_mark(NodeId(from as u32), mark, f);
+                f = self.with_a_mark(NodeId(count32(from)), mark, f);
             }
             let mark = marked.get(at).cloned().flatten();
             let begun = self.nodes.len();
@@ -6304,7 +6310,7 @@ impl Walk<'_, '_> {
                     }
                     let levels = (levels.len(), passed);
                     if self.levels_told_of(names, declared, levels, &terms, &marked, &plain) {
-                        self.quiet.push(NodeId(from as u32));
+                        self.quiet.push(NodeId(count32(from)));
                     }
                 }
                 self.note_an_operator(names, Some((from, f)), None, &[u]);
@@ -6316,7 +6322,7 @@ impl Walk<'_, '_> {
             f = self.add(Node::App(f, u));
         }
         if let Some(u) = waits_for {
-            self.calls_read.push([f, NodeId(from as u32), u]);
+            self.calls_read.push([f, NodeId(count32(from)), u]);
         }
         f
     }
@@ -6515,7 +6521,7 @@ impl Walk<'_, '_> {
                         _ => true,
                     };
                     let parts = ts.children_under(u);
-                    *room = room.saturating_sub(parts.len() as u32);
+                    *room = room.saturating_sub(count32(parts.len()));
                     todo.extend(parts.into_iter().map(|(part, _)| part));
                     named && *room > 0
                 }
@@ -6577,7 +6583,7 @@ impl Walk<'_, '_> {
         let own = (used.levels.len(), used.terms.len(), r);
         // (the head is the next node that is made)
         let operator = used.as_an_operator(own.0 == call.levels.len());
-        (self.opened).push((NodeId(self.nodes.len() as u32), operator));
+        (self.opened).push((NodeId(count32(self.nodes.len())), operator));
         Some(own)
     }
 
@@ -6649,7 +6655,7 @@ impl Walk<'_, '_> {
             !hidden && count && levels.starts_with(&used.levels)
         };
         let below = |used: Used| {
-            let below = ((names.len() - self.floor) as u32).checked_sub(used.over);
+            let below = count32(names.len() - self.floor).checked_sub(used.over);
             let below = below.filter(|_| used.over as usize <= in_view);
             (used, below)
         };
@@ -6710,7 +6716,7 @@ impl Walk<'_, '_> {
             }
             spine = f;
         }
-        let own = |j: usize| own_level(&self.of.level_bounds, j as u32);
+        let own = |j: usize| own_level(&self.of.level_bounds, count32(j));
         let levels = levels as usize;
         if levels > level_args.len() || (0..levels).any(|j| ts.level_arg(level_args, j) != own(j)) {
             return None;
@@ -6732,7 +6738,7 @@ impl Walk<'_, '_> {
         if at >= (self.scope - self.floor).min(self.leading) {
             return None;
         }
-        let head = OpenedHead::Variable(at as u32);
+        let head = OpenedHead::Variable(count32(at));
         let o = (answer.get_or_init(ask).iter())
             .find(|o| o.labels.is_empty() && o.head == head && *o.name == *names[k])?;
         let hidden = names.held_from(&o.name, k + 1) > 0
@@ -6934,7 +6940,7 @@ impl Walk<'_, '_> {
             ts.level_args(&Vec::from_iter((0..levels).map(own))),
         ));
         let value = (0..variables).fold(head, |f, k| {
-            let index = (names.len() - self.floor - 1 - k) as u32;
+            let index = count32(names.len() - self.floor - 1 - k);
             ts.add(Tm::App(f, ts.add(Tm::Var(antt_terms::syntax::Ix(index)))))
         });
         Some((o.labels.iter()).fold(value, |of, label| ts.add(Tm::Proj(of, ts.name(label)))))
@@ -7053,7 +7059,7 @@ impl Walk<'_, '_> {
                 if k >= (self.scope - self.floor).min(self.leading) {
                     return None;
                 }
-                OpenedHead::Variable(k as u32)
+                OpenedHead::Variable(count32(k))
             }
             (_, Some((Referent::Def(d), _, given, own))) if given.len() == own => {
                 OpenedHead::Def(d)
@@ -7094,7 +7100,7 @@ impl Walk<'_, '_> {
         table: &'o [Opened],
     ) -> Option<&'o Opened> {
         let ts = self.ts;
-        let own = |j: usize| own_level(&self.of.level_bounds, j as u32);
+        let own = |j: usize| own_level(&self.of.level_bounds, count32(j));
         let unfolds_alike = |o: &&Opened| {
             let OpenedHead::Def(d) = o.head else {
                 return false;
@@ -7350,7 +7356,7 @@ impl Walk<'_, '_> {
                 _ => n.to_string(),
             },
             None => match self.of.spare_levels {
-                Some(name) => name(a.0 - self.of.level_names.len() as u32),
+                Some(name) => name(a.0 - count32(self.of.level_names.len())),
                 None => format!("α{}", a.0),
             },
         })
@@ -7497,7 +7503,7 @@ impl Walk<'_, '_> {
             && !sort.private
         {
             let own = self.reference(names, self.floor, 1, name.clone(), Some(Referent::Con(c)));
-            let next = NodeId(self.nodes.len() as u32);
+            let next = NodeId(count32(self.nodes.len()));
             if own.past == 0 && !self.of.home.a_block_keeps(name) {
                 self.quiet.push(next);
             }
@@ -7572,7 +7578,7 @@ impl Walk<'_, '_> {
         let mut used = vec![false; n];
         let free = &mut self.free;
         let mut mark = |under: usize, sub: TmId| {
-            for k in free.of(ts, sub, under as u32).0 {
+            for k in free.of(ts, sub, count32(under)).0 {
                 if (k as usize) < under {
                     used[under - 1 - k as usize] = true;
                 }
@@ -7643,7 +7649,7 @@ impl Walk<'_, '_> {
         (spine, at): (u64, usize),
     ) -> NodeId {
         if self.of.notes_sites.get() {
-            let site = (spine, at as u32);
+            let site = (spine, count32(at));
             let (site, calls) =
                 (self.instance_at.borrow().get(&site)).map_or((site, None), |it| *it);
             (self.for_a_trial.sites).push((from, argument, site, calls));
@@ -7655,7 +7661,7 @@ impl Walk<'_, '_> {
     fn its_name_passes(&mut self, levels: &[antt_terms::level::Level]) {
         if self.of.notes_sites.get() && !levels.is_empty() {
             let levels = levels.iter().map(|l| self.level(l)).collect();
-            (self.for_a_trial.passed).push((NodeId(self.nodes.len() as u32), levels));
+            (self.for_a_trial.passed).push((NodeId(count32(self.nodes.len())), levels));
         }
     }
 
@@ -7679,7 +7685,7 @@ impl Walk<'_, '_> {
                 of.push(index);
                 of.len() - 1
             });
-            at as u32
+            count32(at)
         }
         let ts = self.ts;
         let mut dim = |r: TmId| match ts.get(r) {
@@ -7743,9 +7749,10 @@ impl Walk<'_, '_> {
         if work(&phi, &faces).saturating_add(work(&faces, &phi)) > COFIBRATION_WORK {
             return (false, false);
         }
-        let nothing_assumed = (vars.iter()).fold(Cof::top(ILvl(dims.len() as u32)), |theory, _| {
-            theory.bind_cof_var().0
-        });
+        let nothing_assumed = (vars.iter())
+            .fold(Cof::top(ILvl(count32(dims.len()))), |theory, _| {
+                theory.bind_cof_var().0
+            });
         // (a disjunction entails what each clause of its normal form entails)
         let entails = |a: &CofF, b: &CofF| {
             a.dnf()
@@ -7799,7 +7806,7 @@ impl Walk<'_, '_> {
             let uncopied = |node: &Node| matches!(node, Node::Uncopied);
             if self.infix.last().map(|it| it.0) != copy && !self.nodes[from..].iter().any(uncopied)
             {
-                return Some(NodeId(self.nodes.len() as u32 - 1));
+                return Some(NodeId(count32(self.nodes.len()) - 1));
             }
         }
         copy
@@ -8053,7 +8060,7 @@ impl Walk<'_, '_> {
                     }
                     if let Some(operator) = self.parameter_as_an_operator(names, k) {
                         // (this node is the next that is made)
-                        (self.opened).push((NodeId(self.nodes.len() as u32), operator));
+                        (self.opened).push((NodeId(count32(self.nodes.len())), operator));
                     }
                     // (no text can name a binder that was taken for unused and is not written; that should not happen)
                     let private = !names.can_be_meant(k);
@@ -8067,8 +8074,8 @@ impl Walk<'_, '_> {
                     // (A variable `x` that was bound before `◌x◌` came into view keeps its name, and under the operator that name is read as the part.)
                     let a_part = r.past == 0 && self.is_read_as_a_part(names, &r.name);
                     if k < self.given {
-                        let next = NodeId(self.nodes.len() as u32);
-                        self.of_the_context.push((next, (k - self.floor) as u32));
+                        let next = NodeId(count32(self.nodes.len()));
+                        self.of_the_context.push((next, count32(k - self.floor)));
                     }
                     Node::Var(
                         i.0,
@@ -8305,7 +8312,7 @@ impl Walk<'_, '_> {
                     && let Some(plain) = self.plain_arguments(names, from, f, u)
                     && self.levels_told(names, (t, written), &marked, &plain)
                 {
-                    self.quiet.push(NodeId(from as u32));
+                    self.quiet.push(NodeId(count32(from)));
                 }
                 if outermost {
                     self.note_a_path_constructors_parameters(t, from, f);
@@ -8317,7 +8324,7 @@ impl Walk<'_, '_> {
                     Self::close_an_elim(names, &shape);
                     if self.left != Some(0) && self.nothing_always_shown_is_left_out(&shape, f) {
                         // (this node is the next that is made)
-                        self.elims.push((NodeId(self.nodes.len() as u32), shape));
+                        self.elims.push((NodeId(count32(self.nodes.len())), shape));
                     }
                 }
                 Node::App(f, u)
@@ -8381,7 +8388,7 @@ impl Walk<'_, '_> {
                         self.fixed = fixed
                             && self.goes_by_its_place(names, v)
                             && self.fixed_since(names, from);
-                        private.extend(self.name_to_mark(f, &|_| of).map(|it| (i as u32, it)));
+                        private.extend(self.name_to_mark(f, &|_| of).map(|it| (count32(i), it)));
                         self.read_by = of.and_then(|ty| self.field_read_by(names, ty, fs, f));
                         (ts.name_str(f), self.go(names, v))
                     })
@@ -8417,7 +8424,7 @@ impl Walk<'_, '_> {
                     self.not_written(from);
                     self.left = left;
                     // (this node is the next that is made)
-                    (self.opened).push((NodeId(self.nodes.len() as u32), opened));
+                    (self.opened).push((NodeId(count32(self.nodes.len())), opened));
                 }
                 self.mark_the_fields(private.map(|it| (0, it)));
                 Node::Proj(u, ts.name_str(f))
@@ -8470,7 +8477,7 @@ impl Walk<'_, '_> {
                 } else if let (true, Item::Known(r) | Item::BySort(r, _)) = (apart, &mut item) {
                     self.meant_apart_from_the_blocks(r, Referent::Con(c));
                 } else if self.of.notes_sites.get() && self.is_of_the_blocks(c) {
-                    (self.for_a_trial.at_the_blocks).push(NodeId(self.nodes.len() as u32));
+                    (self.for_a_trial.at_the_blocks).push(NodeId(count32(self.nodes.len())));
                 }
                 if let Item::Known(r) = &item {
                     self.note_an_operator(names, None, Some((c, r)), &copied);
@@ -8650,7 +8657,7 @@ impl Walk<'_, '_> {
                 // (one writes `A [ φ₁ ↦ u₁ | … ]`)
                 if cover {
                     // (this node is the next that is made)
-                    self.quiet.push(NodeId(self.nodes.len() as u32));
+                    self.quiet.push(NodeId(count32(self.nodes.len())));
                 }
                 let [a, phi] = base;
                 let phi = self.stands_in_a_formula(phi);
@@ -8736,7 +8743,7 @@ impl Walk<'_, '_> {
                 self.the_next_node_may_stand_in_a_face(a[2]);
                 // (this node is the next that is made)
                 (self.lets).push((
-                    NodeId(self.nodes.len() as u32),
+                    NodeId(count32(self.nodes.len())),
                     self.fresh_like(names, "x".into()),
                 ));
                 Node::HCom(head, tubes, cap)
@@ -8793,7 +8800,7 @@ impl Walk<'_, '_> {
                 if !matches!(ts.get(t), Tm::V(..)) {
                     // (this node is the next that is made)
                     (self.lets).push((
-                        NodeId(self.nodes.len() as u32),
+                        NodeId(count32(self.nodes.len())),
                         self.fresh_like(names, "x".into()),
                     ));
                 }
@@ -8835,7 +8842,7 @@ impl Walk<'_, '_> {
                 }
                 // (this node is the next that is made)
                 (self.lets).push((
-                    NodeId(self.nodes.len() as u32),
+                    NodeId(count32(self.nodes.len())),
                     self.fresh_like(names, "x".into()),
                 ));
                 Node::Box(head, sides, cap)
@@ -8862,7 +8869,7 @@ impl Walk<'_, '_> {
                     self.not_written_between(from, carried);
                 }
                 // (this node is the next that is made)
-                let next = NodeId(self.nodes.len() as u32);
+                let next = NodeId(count32(self.nodes.len()));
                 (self.lets).push((next, self.fresh_like(names, "x".into())));
                 // (The word `cap` is the prelude's. Where something else is spelled so, it is written `Prim.cap`.)
                 if self.is_hidden_from_the_prelude(names, "cap") {
@@ -8950,7 +8957,7 @@ impl Walk<'_, '_> {
         }
         // (the node that is returned is the next that is made)
         (self.lets).push((
-            NodeId(self.nodes.len() as u32),
+            NodeId(count32(self.nodes.len())),
             self.fresh_like(names, "x".into()),
         ));
         Node::TCoe(r, s, line, indices, Some(ty), u)
@@ -8971,7 +8978,7 @@ impl Walk<'_, '_> {
             // (whether the variable at position `k` occurs in a later field; field `i` binds position `names.len() + i`)
             let later = |k: usize| {
                 (j + 1..fs.len()).any(|i| {
-                    let index = (names.len() + i - 1 - k) as u32;
+                    let index = count32(names.len() + i - 1 - k);
                     self.marked_under_a_label.contains(&k) || occurs(ts, ts.field(fs, i).1, index)
                 })
             };

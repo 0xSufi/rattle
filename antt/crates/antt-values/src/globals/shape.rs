@@ -863,7 +863,12 @@ impl<'h> Machine<'h> {
                 },
             );
             let sym = u32::from(self.g.sym(id) != 0);
-            *row = [id, sort.unwrap_or(0), (takes as u32) << 1 | sym, 0];
+            // (how many it takes is kept in 31 bits beside the mark: more is refused, and never cut to them)
+            let takes = match u32::try_from(takes) {
+                Ok(takes) if takes < 1 << 31 => takes,
+                _ => limit(Limit::Rows),
+            };
+            *row = [id, sort.unwrap_or(0), takes << 1 | sym, 0];
         }
         if std::mem::replace(&mut row[3], self.epoch) != self.epoch {
             self.reads.note(Read::Interface, id);

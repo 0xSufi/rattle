@@ -107,15 +107,16 @@ impl Directory {
             .collect();
         // (needs may run in a circle, so the marks are carried back along them, each item once)
         let mut needed_by: Vec<Vec<u32>> = vec![Vec::new(); self.items.len()];
-        for (k, item) in self.items.iter().enumerate() {
+        // (an item's number is counted in 32 bits, as the lists of needs keep it, and never cut to them)
+        for (k, item) in (0u32..).zip(&self.items) {
             for &j in &item.here {
-                needed_by[j as usize].push(k as u32);
+                needed_by[j as usize].push(k);
             }
         }
         let mut may = vec![false; self.items.len()];
-        let mut todo: Vec<u32> = (self.items.iter().enumerate())
+        let mut todo: Vec<u32> = ((0u32..).zip(&self.items))
             .filter(|(_, item)| item.outside.iter().any(|&o| beyond[o as usize]))
-            .map(|(k, _)| k as u32)
+            .map(|(k, _)| k)
             .collect();
         while let Some(k) = todo.pop() {
             if !std::mem::replace(&mut may[k as usize], true) {
@@ -133,17 +134,18 @@ impl Directory {
         }
         // (a count is no more than the bytes that are left: nothing is reserved for a count that a damaged file states)
         fn count(r: &mut Reader<'_>) -> Result<usize, String> {
-            let n = r.uint()? as usize;
-            match n <= r.bytes.len() - r.pos {
-                true => Ok(n),
-                false => Err("the directory counts more entries than it has bytes".into()),
+            let n = r.uint()?;
+            match usize::try_from(n) {
+                Ok(n) if n <= r.bytes.len() - r.pos => Ok(n),
+                _ => Err("the directory counts more entries than it has bytes".into()),
             }
         }
+        // (a number that 32 bits cannot say points at no entry, however long the list: it is never cut to them)
         fn below(r: &mut Reader<'_>, bound: usize) -> Result<u32, String> {
             let n = r.uint()?;
-            match (n as usize) < bound {
-                true => Ok(n as u32),
-                false => Err(format!("the directory points at entry {n} of {bound}")),
+            match u32::try_from(n) {
+                Ok(at) if (at as usize) < bound => Ok(at),
+                _ => Err(format!("the directory points at entry {n} of {bound}")),
             }
         }
         let modules = (0..count(&mut r)?)
@@ -155,7 +157,7 @@ impl Directory {
         let n = count(&mut r)?;
         let mut items = Vec::with_capacity(n);
         for _ in 0..n {
-            let begins = r.uint()? as usize;
+            let begins = r.size()?;
             let name = r.str()?.to_string();
             let kind = match r.uint()? {
                 0 => Kind::Data,
@@ -199,6 +201,80 @@ impl Directory {
             false => {
                 Err("the directory has bytes after its last entry: the file is damaged".into())
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one() -> Directory {
+        Directory {
+            items: vec![Entry {
+                begins: 0,
+                name: "M.x".into(),
+                kind: Kind::Definition(0),
+                here: vec![0],
+                outside: vec![0],
+                statement: None,
+            }],
+            modules: vec!["N".into()],
+            outside: vec![(0, "N.y".into())],
+        }
+    }
+
+    /// `bytes`, with the number `to` written where the one byte at `at` was.
+    fn with(bytes: &[u8], at: usize, to: u64) -> Vec<u8> {
+        let mut out = bytes[..at].to_vec();
+        put_uint(&mut out, to);
+        out.extend(&bytes[at + 1..]);
+        out
+    }
+
+    /// A number that points into a list is held to the list as the whole number. 2³², whose low 32 bits are 0, points at no entry of a
+    /// list of one; it was read as the entry 0 before.
+    #[test]
+    fn a_directory_is_read_back_and_a_pointer_of_more_than_32_bits_is_refused_and_never_cut_to_them()
+     {
+        let bytes = one().encode();
+        assert_eq!(Directory::decode(&bytes), Ok(one()));
+        // (the bytes: ADR2, 1 module, "N"; 1 outside: the module 0, "N.y"; 1 item: begins 0, "M.x", kind 2, not stated, here [0], outside [0])
+        let module_of_the_outside = 4 + 1 + 2 + 1;
+        let (need_here, need_outside) = (bytes.len() - 3, bytes.len() - 1);
+        assert_eq!(
+            [
+                bytes[module_of_the_outside],
+                bytes[need_here],
+                bytes[need_outside]
+            ],
+            [0, 0, 0]
+        );
+        for at in [module_of_the_outside, need_here, need_outside] {
+            for to in [1 << 32, (1 << 32) + (1 << 40), u64::MAX] {
+                let said = Directory::decode(&with(&bytes, at, to));
+                assert_eq!(
+                    said,
+                    Err(format!("the directory points at entry {to} of 1")),
+                    "{at}"
+                );
+            }
+            assert_eq!(
+                Directory::decode(&with(&bytes, at, 1)),
+                Err("the directory points at entry 1 of 1".to_string())
+            );
+        }
+    }
+
+    /// A count is held to the bytes that are left, as the whole number.
+    #[test]
+    fn a_count_of_more_entries_than_bytes_is_refused_whatever_its_low_bits() {
+        let bytes = one().encode();
+        for to in [(1 << 32) + 1, u64::MAX] {
+            assert_eq!(
+                Directory::decode(&with(&bytes, 4, to)),
+                Err("the directory counts more entries than it has bytes".to_string())
+            );
         }
     }
 }

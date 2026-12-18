@@ -78,7 +78,9 @@ pub(super) fn sum(bytes: &[u8]) -> u64 {
 }
 
 /// The marks of a row, as far as the row itself tells them.
-pub fn marks_of(row: &Value) -> u32 {
+///
+/// `None`: the line has more levels than the marks have room for. They are never cut to that room, which would be another count.
+pub fn marks_of(row: &Value) -> Option<u32> {
     let marks = [
         (row["kind"] == "record", RECORD),
         (row["kind"].get("field").is_some(), FIELD),
@@ -91,8 +93,11 @@ pub fn marks_of(row: &Value) -> u32 {
     ];
     // (`ModuleId::OF_THE_LINE` is `u32::MAX`)
     let line = Some(&row["module"][0]).filter(|it| it[0] == u32::MAX);
-    let levels = line.and_then(|it| it[1].as_u64()).unwrap_or(0) as u32;
-    marks.iter().filter(|it| it.0).map(|it| it.1).sum::<u32>() | levels << LEVELS_AT
+    let levels = line.and_then(|it| it[1].as_u64()).unwrap_or(0);
+    let levels = u32::try_from(levels)
+        .ok()
+        .filter(|it| it >> (32 - LEVELS_AT) == 0)?;
+    Some(marks.iter().filter(|it| it.0).map(|it| it.1).sum::<u32>() | levels << LEVELS_AT)
 }
 
 /// The index of a part of `module`. `clusters` stand in their order from the byte `begins` of the body on; `table` is the interface line.
@@ -169,10 +174,13 @@ pub fn index_of(
         });
     }
     let mut out: [Vec<u8>; 9] = Default::default();
+    // (a word is 32 bits: a number that they cannot say is written nowhere, cut or whole)
     let put = |out: &mut [Vec<u8>; 9], of: Of, words: &[usize]| {
         for word in words {
-            out[of as usize].extend((*word as u32).to_le_bytes());
+            let word = u32::try_from(*word).map_err(|_| TOO_LARGE)?;
+            out[of as usize].extend(word.to_le_bytes());
         }
+        Ok::<_, String>(())
     };
     let (mut rows, mut items) = (Vec::new(), 0);
     for (k, c) in clusters.iter().enumerate() {
@@ -183,7 +191,7 @@ pub fn index_of(
         out[0].extend(sum(c.all).to_le_bytes());
         let links = out[Of::Links as usize].len();
         let words = [items, rows.len(), links, key << 2 | holds[k].1 as usize];
-        put(&mut out, Of::Clusters, &words);
+        put(&mut out, Of::Clusters, &words)?;
         out[0].extend(hash(c.all).map(u64::to_le_bytes).as_flattened());
         (begins, items) = (begins + c.all.len(), items + holds[k].0);
         let links = &mut out[Of::Links as usize];
@@ -201,7 +209,7 @@ pub fn index_of(
             },
         )?;
         if let Holds::Types | Holds::RowsAlone = holds[k].1 {
-            put(&mut out, Of::Opening, &[k]);
+            put(&mut out, Of::Opening, &[k])?;
             continue;
         }
         let its = c.rows(false)?.unwrap_or_default();
@@ -214,13 +222,13 @@ pub fn index_of(
                     c.key
                 )
             })?;
-            names[at].2 = rows.len() as u32;
-            rows.push((at, marks_of(row)));
+            names[at].2 = u32::try_from(rows.len()).map_err(|_| TOO_LARGE)?;
+            rows.push((at, marks_of(row).ok_or(TOO_LARGE)?));
         }
     }
     out[0].extend([begins as u64, 0].map(u64::to_le_bytes).as_flattened());
     let words = [items, rows.len(), out[Of::Links as usize].len(), 0];
-    put(&mut out, Of::Clusters, &words);
+    put(&mut out, Of::Clusters, &words)?;
     out[0].extend([0; 16]);
     let mut table: Value =
         serde_json::from_slice(table).map_err(|_| "its interface line does not parse")?;
@@ -259,32 +267,34 @@ pub fn index_of(
     };
     for &(name, k, row, whole) in names.iter().chain([&("", 0, NONE, Digest([0; 32]))]) {
         let at = text(&mut out, name);
-        put(&mut out, Of::Names, &[at, k as usize, row as usize]);
+        put(&mut out, Of::Names, &[at, k as usize, row as usize])?;
         out[Of::Names as usize].extend(whole.0);
     }
     for (name, marks) in rows {
-        put(&mut out, Of::Rows, &[name, marks as usize]);
+        put(&mut out, Of::Rows, &[name, marks as usize])?;
     }
     let modules = Vec::from_iter(list.chunk_by(|a, b| a.0 == b.0));
     let entries =
         (modules.iter().enumerate()).flat_map(|(m, its)| its.iter().map(move |it| (m, it)));
     for (m, &(_, name, whole)) in entries.chain([(0, &("", "", Digest([0; 32])))]) {
         let at = text(&mut out, name);
-        put(&mut out, Of::List, &[m, at]);
+        put(&mut out, Of::List, &[m, at])?;
         out[Of::List as usize].extend(whole.0);
     }
     for of in modules.iter().map(|its| its[0].0).chain([""]) {
         let at = text(&mut out, of);
-        put(&mut out, Of::Modules, &[at]);
+        put(&mut out, Of::Modules, &[at])?;
     }
-    if names.len() >= 1 << 30 || out.iter().any(|it| it.len() > NONE as usize) {
-        return Err("it is too large: divide the module".into());
+    if names.len() >= 1 << 30 {
+        return Err(TOO_LARGE.into());
     }
+    let lens = out.iter().map(|it| u32::try_from(it.len()));
+    let lens = lens.collect::<Result<Vec<_>, _>>().map_err(|_| TOO_LARGE)?;
+    let twice = twice
+        .map_or(Ok(NONE), u32::try_from)
+        .map_err(|_| TOO_LARGE)?;
     let mut all = MAGIC.to_vec();
-    let words = [shown, twice.map_or(NONE, |at| at as u32)];
-    let words = words
-        .into_iter()
-        .chain(out.iter().map(|it| it.len() as u32));
+    let words = [shown, twice].into_iter().chain(lens);
     all.extend(words.flat_map(u32::to_le_bytes));
     out.iter().for_each(|it| all.extend(it));
     all.extend(sum(&all).to_le_bytes());
@@ -340,6 +350,7 @@ pub fn word(bytes: &[u8], at: usize) -> u32 {
 }
 
 const DAMAGED: &str = "damaged: the part's index is not as it was written";
+const TOO_LARGE: &str = "it is too large: divide the module";
 
 impl<'b> Index<'b> {
     pub fn read(file: Held<'b>, header: &'b Stated) -> Result<Index<'b>, String> {
@@ -449,7 +460,8 @@ impl<'b> Index<'b> {
 
     #[inline]
     pub fn begins(&self, k: usize) -> usize {
-        self.long(k, 0) as usize
+        // (one that is no place here lies past every file's end)
+        usize::try_from(self.long(k, 0)).unwrap_or(usize::MAX)
     }
 
     pub fn table(&self) -> &'b [u8] {
@@ -613,7 +625,7 @@ impl<'b> Index<'b> {
         Ok(Entry {
             begins: 0,
             name: self.key(k),
-            kind: Kind::Definition(k as u32),
+            kind: Kind::Definition(u32::try_from(k).map_err(|_| DAMAGED)?),
             here,
             outside,
             statement: None,
@@ -627,8 +639,9 @@ impl<'b> Index<'b> {
             bytes: &links[..self.word(Of::Clusters, k + 1, 24)],
             pos: self.word(Of::Clusters, k, 24),
         };
-        let below = |r: &mut Reader<'_>, bound| match r.uint()? {
-            n if n < bound as u64 => Ok(n as u32),
+        // (a number that 32 bits cannot say points at nothing, however long the list)
+        let below = |r: &mut Reader<'_>, bound: usize| match u32::try_from(r.uint()?) {
+            Ok(n) if (n as usize) < bound => Ok(n),
             _ => Err(DAMAGED.to_string()),
         };
         let here = (0..r.uint()?).map(|_| below(&mut r, self.clusters()));
@@ -679,7 +692,7 @@ impl<'b> Index<'b> {
 
     #[inline]
     pub fn marks(&self, row: usize) -> u32 {
-        self.word(Of::Rows, row, 4) as u32
+        word(self.all(Of::Rows), row * WIDTHS[Of::Rows as usize] + 4)
     }
 
     #[inline]
@@ -690,5 +703,32 @@ impl<'b> Index<'b> {
     #[inline]
     pub fn row_at(&self, place: usize) -> Option<usize> {
         Some(self.word(Of::Names, place, 8)).filter(|row| *row != NONE as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(levels: u64) -> Value {
+        json!({"kind": "record", "name": "M", "module": [[u32::MAX, levels]]})
+    }
+
+    /// The marks keep how many levels a line takes in the 24 bits above the marks. A count that those cannot say has no marks: before, it
+    /// was shifted out, so that 2²⁴ levels were written as none.
+    #[test]
+    fn the_levels_of_a_line_are_kept_whole_in_the_marks_or_the_row_has_none() {
+        assert_eq!(marks_of(&json!({"kind": "record"})), Some(RECORD));
+        assert_eq!(marks_of(&line(0)), Some(RECORD));
+        assert_eq!(marks_of(&line(3)), Some(RECORD | 3 << LEVELS_AT));
+        let most = (1 << (32 - LEVELS_AT)) - 1;
+        assert_eq!(
+            marks_of(&line(most)),
+            Some(RECORD | (most as u32) << LEVELS_AT)
+        );
+        for levels in [most + 1, 1 << 32, (1 << 32) + 3, u64::MAX] {
+            assert_eq!(marks_of(&line(levels)), None, "{levels}");
+        }
     }
 }

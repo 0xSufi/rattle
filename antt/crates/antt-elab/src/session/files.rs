@@ -822,7 +822,7 @@ pub(super) fn enter_given_tactic(
 
 /// The place of the row of the `n`-th tactic that its plug-in gives the module of `text`: past the text's end.
 fn given_tactic_site(text: &ModuleText, n: usize, file: FileId) -> Site {
-    let at = text.src.len() as u32 + 1 + n as u32;
+    let at = antt_terms::store::count32(text.src.len() + 1 + n);
     let span = Span { start: at, end: at };
     Site { file, span }
 }

@@ -107,7 +107,7 @@ impl<'g> Elab<'g> {
     fn level(&self, sx: &Sx) -> Level {
         let a = self.name(sx);
         match self.levels.iter().position(|y| *y == a) {
-            Some(p) => Level::param(crate::level::LevelParam(p as u32), 0),
+            Some(p) => Level::param(crate::level::LevelParam(crate::store::count32(p)), 0),
             None => panic!("unbound level {a} (levels {:?})", self.levels),
         }
     }
@@ -134,7 +134,7 @@ impl<'g> Elab<'g> {
                 "i0" => ts.add(Tm::I0),
                 "i1" => ts.add(Tm::I1),
                 x => match self.scope.iter().rposition(|y| y == x) {
-                    Some(p) => ts.add(Tm::Var(Ix((self.scope.len() - 1 - p) as u32))),
+                    Some(p) => ts.add(Tm::Var(Ix(crate::store::count32(self.scope.len() - 1 - p)))),
                     None => panic!("unbound name {x} (scope {:?})", self.scope),
                 },
             },

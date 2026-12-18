@@ -231,7 +231,7 @@ pub fn lying_in<'b>(header: &Stated, file: &'b [u8]) -> Result<Vec<Lying<'b>>, S
     if r.take(4)? != b"APT3" {
         return Err("this part's body does not begin with APT3: the file is damaged".into());
     }
-    let n = r.uint()? as usize;
+    let n = r.size()?;
     let mut out = Vec::with_capacity(n.min(1 << 16));
     for _ in 0..n {
         out.push(Lying::read(&mut r)?);

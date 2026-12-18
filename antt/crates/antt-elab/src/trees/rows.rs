@@ -182,7 +182,12 @@ pub(crate) fn row(it: crate::incr::row::Row<'_>) -> new::Row {
 
 pub(crate) fn derived(it: &SortDerived) -> new::Derived {
     let id = |d: Option<DefId>| d.map(|d| d.0);
-    let tails = |its: &Vec<(usize, DefId)>| its.iter().map(|(p, d)| (*p as u32, d.0)).collect();
+    let tails = |its: &Vec<(usize, DefId)>| {
+        // (a position that 32 bits cannot say is no argument's: `antt_formats::rows::Derived::of_json` reads none, and none is cut to another)
+        (its.iter())
+            .filter_map(|(p, d)| Some((u32::try_from(*p).ok()?, d.0)))
+            .collect()
+    };
     new::Derived {
         ap: it.ap.iter().map(|(c, d)| (*c, d.0)).collect(),
         tails: it.tails.iter().map(|(c, its)| (*c, tails(its))).collect(),

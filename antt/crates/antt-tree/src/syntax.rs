@@ -16,6 +16,23 @@ use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::ops::Index;
 
+/// A count that its caller has just held to the length of a [`List`], which is a `u32`.
+#[inline(always)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each caller asserts n <= self.len() on the line before, and a list's length is a u32"
+)]
+fn within(n: usize) -> u32 {
+    n as u32
+}
+
+/// How many entries an array of the tree holds, as a [`List`] says a place in it. An array that 32 bits cannot count is refused here, as
+/// [`Tree::add_list`] refuses it: a place that was cut to them would be an earlier list's.
+#[inline]
+fn counted(len: usize) -> u32 {
+    u32::try_from(len).expect("a short list")
+}
+
 macro_rules! handles {
     ($($(#[$doc:meta])* $id:ident),* $(,)?) => {$(
         $(#[$doc])*
@@ -93,9 +110,10 @@ impl<T> List<T> {
     /// All but the first `n`.
     pub fn skip(self, n: usize) -> List<T> {
         assert!(n <= self.len());
+        let n = within(n);
         List {
-            start: self.start + n as u32,
-            len: self.len - n as u32,
+            start: self.start + n,
+            len: self.len - n,
             of: PhantomData,
         }
     }
@@ -104,7 +122,7 @@ impl<T> List<T> {
         assert!(n <= self.len());
         List {
             start: self.start,
-            len: n as u32,
+            len: within(n),
             of: PhantomData,
         }
     }
@@ -741,7 +759,7 @@ macro_rules! tree {
         }
         impl Arrays {
             fn lengths(&self) -> Lengths {
-                Lengths { $($nodes: self.$nodes.len() as u32,)* $($items: self.$items.len() as u32,)* }
+                Lengths { $($nodes: counted(self.$nodes.len()),)* $($items: counted(self.$items.len()),)* }
             }
             fn truncate(&mut self, to: &Lengths) {
                 $(self.$nodes.truncate(to.$nodes as usize);)*
@@ -870,7 +888,7 @@ impl Tree {
         self.arrays.of_blocks.push(block);
         self.blocks = List {
             start: 0,
-            len: self.arrays.of_blocks.len() as u32,
+            len: counted(self.arrays.of_blocks.len()),
             of: PhantomData,
         };
     }
@@ -998,12 +1016,12 @@ impl Tree {
     }
     pub fn add_list<T: Listed>(&mut self, items: impl IntoIterator<Item = T>) -> List<T> {
         let array = T::array(self);
-        let start = array.len();
+        let start = counted(array.len());
         array.extend(items);
-        let end = u32::try_from(array.len()).expect("a short list");
+        let end = counted(array.len());
         List {
-            start: start as u32,
-            len: end - start as u32,
+            start,
+            len: end - start,
             of: PhantomData,
         }
     }
@@ -1096,7 +1114,7 @@ impl Bytes for Item {
         self.0.put(w)
     }
     fn key(&self, w: &mut Keyed) {
-        let number = *w.numbers.entry(*self).or_insert(w.cited.len() as u32);
+        let number = *w.numbers.entry(*self).or_insert(counted(w.cited.len()));
         if number as usize == w.cited.len() {
             w.cited.push(*self);
         }

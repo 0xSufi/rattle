@@ -12,7 +12,7 @@ use antt_terms::error::Part;
 use antt_terms::globals::{ItemRef, PreparedItem};
 use antt_terms::level::Level;
 use antt_terms::prelude::{BUILT_IN, NAMES};
-use antt_terms::store::{FixedState, Limits, Resource};
+use antt_terms::store::{FixedState, Limits, Resource, count32};
 use antt_terms::syntax::Tm;
 use antt_terms::{Globals, StackBudget};
 use antt_text::door::parts::{self, Part as Came};
@@ -203,9 +203,9 @@ impl<'a> All<'a> {
 
     /// Ends the built-in items. `None` if what the kernel got of them differs from what the session holds.
     pub fn inputs_begin(&mut self, g: &mut Globals, here: &mut Here) -> Option<()> {
-        let all = (0..self.items.len() as u32).map(|it| (it, Some(Sends::Whole(0))));
+        let all = (0..count32(self.items.len())).map(|it| (it, Some(Sends::Whole(0))));
         self.bring(g, here, &Vec::from_iter(all))?;
-        self.built_in = Some(self.items.len() as u32);
+        self.built_in = Some(count32(self.items.len()));
         Some(())
     }
 
@@ -226,10 +226,13 @@ impl<'a> All<'a> {
         });
         (self.by_hash).reserve(read.iter().flatten().map(|it| it.1.len()).sum());
         for (it, whole) in read.into_iter().zip(all) {
-            let ((file, hashes), first) = (it?, self.items.len() as u32);
+            let ((file, hashes), first) = (it?, count32(self.items.len()));
             let module = self.modules.len();
             self.items
-                .resize(first as usize + whole.2, (module as u32, NONE));
+                .resize(first as usize + whole.2, (count32(module), NONE));
+            // An item's number is kept in 32 bits, here and on the wire. Past their end the run stops at a limit: a number that was cut
+            // would be an earlier item's, and the kernel would check that one in its place.
+            count32(self.items.len());
             let (rank, targets, whom) = Default::default();
             (self.modules).push(Module {
                 file,
@@ -242,14 +245,14 @@ impl<'a> All<'a> {
             let file = &self.modules[module].file;
             for (it, who) in file.items.iter().zip(first..) {
                 for at in it.names.clone() {
-                    let before = self.by_hash.insert(hashes[at], self.names.len() as u32);
+                    let before = self.by_hash.insert(hashes[at], count32(self.names.len()));
                     // a name is declared once, but that constructors of two declarations may share one
                     if let Some([other, its, _]) = before.map(|it| self.names[it as usize]) {
                         let both = [file.names[at], self.item(other).0.file.names[its as usize]];
                         let cons = both.iter().all(|it| matches!(it.1, Declared::Con(..)));
                         (cons && other != who && both[0].0 == both[1].0).then_some(())?;
                     }
-                    self.names.push([who, at as u32, before.unwrap_or(NONE)]);
+                    self.names.push([who, count32(at), before.unwrap_or(NONE)]);
                     if let Declared::Con(..) = file.names[at].1 {
                         self.cons.insert((hashes[at], who), at);
                     }
@@ -282,14 +285,14 @@ impl<'a> All<'a> {
         &self,
         m: &Module<'a>,
     ) -> Option<(Vec<Target>, Vec<u32>, Vec<usize>, Vec<u32>, BTreeSet<u32>)> {
-        let (file, own) = (&m.file, m.first..m.first + m.file.items.len() as u32);
+        let (file, own) = (&m.file, m.first..m.first + count32(m.file.items.len()));
         let string = |k: u32| file.strings.get(k as usize).copied();
         let each = |&(tag, a, b): &(u8, u32, u32)| {
             let (tag, who, place) = if tag >= rtag::LOCAL_DEF {
                 file.items.get(a as usize)?;
                 (tag - rtag::LOCAL_DEF, m.first + a, b)
             } else if let Some(k) = NAMES.iter().position(|it| Some(*it) == string(a)) {
-                return (tag == rtag::EXT_DEF).then_some(((tag, k as u32, 0), NONE));
+                return (tag == rtag::EXT_DEF).then_some(((tag, count32(k), 0), NONE));
             } else {
                 let (who, what) = self.find(string(a)?).filter(|it| !own.contains(&it.0))?;
                 let place = match (tag, what) {
@@ -376,7 +379,7 @@ impl<'a> All<'a> {
             Read::Record(r) => (ItemRef::Record(r), None),
         }));
         let ids = Vec::from_iter(items.iter().map(|it| it.0));
-        (here.items).extend((self.items.len() as u32..).zip(items));
+        (here.items).extend((count32(self.items.len())..).zip(items));
         let bytes = antt_text::binary::encode(s.globals(), &ids, &|x| s.data_sig(x).cloned());
         Some((bytes.ok()?, ids.len()))
     }
@@ -518,9 +521,12 @@ impl<'a> All<'a> {
 
     /// The ids of the kernel's own definitions.
     pub fn begin(how: &How) -> Result<(), Fell> {
+        // (a name's length goes in one byte)
+        let lens = NAMES.iter().map(|it| u8::try_from(it.len()).ok());
+        let lens = lens.collect::<Option<Vec<_>>>().ok_or_else(Fell::unread)?;
         All::tells(how, |out| {
-            for (name, id) in NAMES.iter().zip(0..) {
-                out.extend([part::BUILT_IN, id, name.len() as u8]);
+            for ((name, len), id) in NAMES.iter().zip(lens).zip(0..) {
+                out.extend([part::BUILT_IN, id, len]);
                 out.extend(name.as_bytes());
             }
         })
@@ -537,11 +543,10 @@ impl<'a> All<'a> {
         self.check(how)?;
         let who = self.find(to).ok_or_else(Fell::unread)?.0;
         self.literals.extend(op.is_none().then_some((ext, who)));
+        // (a name's length goes in one byte)
+        let len = u8::try_from(ext.len()).map_err(|_| Fell::unread())?;
         All::tells(how, |out| {
-            out.extend([
-                op.map_or(part::LITERALS, |_| part::OPERATION),
-                ext.len() as u8,
-            ]);
+            out.extend([op.map_or(part::LITERALS, |_| part::OPERATION), len]);
             out.extend(ext.as_bytes());
             op.inspect(|&k| put(out, k as u64));
             put(out, who + BUILT_IN);
@@ -554,7 +559,7 @@ impl<'a> All<'a> {
         let mut order = Vec::from_iter(from..self.modules.len());
         order.sort_by_key(|&k| std::cmp::Reverse(self.modules[k].rank));
         let runs = order.iter().map(|&k| &self.modules[k]).flat_map(|m| {
-            let end = m.first + m.file.items.len() as u32;
+            let end = m.first + count32(m.file.items.len());
             (m.first..end)
                 .step_by(128)
                 .rev()
@@ -823,7 +828,7 @@ impl<'a> All<'a> {
 
     /// The items of the inputs.
     pub fn declared(&self) -> impl ExactSizeIterator<Item = ItemRef> {
-        (self.built_in.unwrap_or(0)..self.items.len() as u32).map(|it| self.id(it))
+        (self.built_in.unwrap_or(0)..count32(self.items.len())).map(|it| self.id(it))
     }
 
     /// By name. A built-in one counts only if an input, or what is shown, rests on it.

@@ -14,6 +14,7 @@ use crate::refusal::Refusal;
 use crate::scope::{Declared, DeclaredName, KnownCon, NameEnv, Scope};
 use crate::{FrontError, FrontErrorKind};
 use antt_terms::globals::{Checking, DefBody, ItemRef, PreparedItem, TaskCost};
+use antt_terms::store::count32;
 use antt_terms::store::{ResourceLimitExceeded, catch_resource_limit};
 use antt_terms::syntax::{ConRef, DataId, DefId, RecordId, SortRef, Tm, TmId};
 use antt_terms::trust::TrustedAdmission;
@@ -979,7 +980,7 @@ impl<G: std::borrow::BorrowMut<Globals>> Session<G> {
                     for (s, sort) in p.sig().sorts.iter().enumerate() {
                         let sr = SortRef {
                             data: id,
-                            sort: s as u32,
+                            sort: count32(s),
                         };
                         declared.insert(&sort.name, DeclaredName::Sort(sr));
                     }
@@ -989,7 +990,7 @@ impl<G: std::borrow::BorrowMut<Globals>> Session<G> {
                             name: con.name.as_str().into(),
                             cref: ConRef {
                                 data: id,
-                                con: c as u32,
+                                con: count32(c),
                             },
                             arity: con.dims.is_empty().then_some(con.fields.len()),
                             sort: SortRef {
@@ -1665,7 +1666,7 @@ fn printed_items(
 
 /// `of`: the numbers by which [`Shortened`] goes.
 fn in_short(short: &Shortened, t: TmId, of: (usize, u32)) -> TmId {
-    short.get(&(t, of.0 as u32, of.1)).copied().unwrap_or(t)
+    short.get(&(t, count32(of.0), of.1)).copied().unwrap_or(t)
 }
 
 /// Terms of `item` that between them hold every term that its print writes.

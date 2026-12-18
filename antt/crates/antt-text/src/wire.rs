@@ -164,10 +164,10 @@ impl Wire for u64 {
     fn put(&self, to: &mut Out) -> Option<()> {
         let mut left = *self;
         while left >= 0x80 {
-            to.bytes.push(left as u8 | 0x80);
+            to.bytes.push(left.to_le_bytes()[0] | 0x80);
             left >>= 7;
         }
-        to.bytes.push(left as u8);
+        to.bytes.push(left.to_le_bytes()[0]);
         Some(())
     }
 
@@ -206,12 +206,19 @@ impl Wire for bool {
 
 impl Wire for i128 {
     fn put(&self, to: &mut Out) -> Option<()> {
-        [(*self >> 64) as u64, *self as u64].put(to)
+        // (its two halves, the high one first)
+        let bytes = self.to_be_bytes();
+        let (high, low) = bytes.split_at(8);
+        let half = |it: &[u8]| Some(u64::from_be_bytes(it.try_into().ok()?));
+        [half(high)?, half(low)?].put(to)
     }
 
     fn take(from: &mut In<'_>) -> Option<i128> {
         let [high, low] = <[u64; 2]>::take(from)?;
-        Some((u128::from(high) << 64 | u128::from(low)) as i128)
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&high.to_be_bytes());
+        bytes[8..].copy_from_slice(&low.to_be_bytes());
+        Some(i128::from_be_bytes(bytes))
     }
 }
 
@@ -492,6 +499,29 @@ mod tests {
         // (no beginning of the bytes is a value, nor are they with one more)
         assert!((0..bytes.len()).all(|n| value_of::<Tree>(&bytes[..n]).is_none()));
         assert!(value_of::<Tree>(&[&bytes[..], &[0]].concat()).is_none());
+    }
+
+    /// A signed number of 128 bits goes as its two halves, the high one first, and each half is whole: neither is the other's low bits.
+    #[test]
+    fn a_wide_number_goes_as_its_two_whole_halves() {
+        for (wide, halves) in [
+            (0i128, [0u64, 0]),
+            (5, [0, 5]),
+            (-1, [u64::MAX, u64::MAX]),
+            ((1 << 64) + 5, [1, 5]),
+            (i128::MIN, [1 << 63, 0]),
+            (i128::MAX, [u64::MAX >> 1, u64::MAX]),
+            (-(1 << 64), [u64::MAX, 0]),
+        ] {
+            assert_eq!(bytes_of(&wide), bytes_of(&halves), "{wide}");
+            let bytes = bytes_of(&wide).expect("carried");
+            assert_eq!(value_of::<i128>(&bytes), Some(wide));
+        }
+        // (a narrower reader of a number takes none that it cannot hold)
+        let bytes = bytes_of(&(u64::from(u32::MAX) + 2)).expect("carried");
+        assert_eq!(value_of::<u64>(&bytes), Some(u64::from(u32::MAX) + 2));
+        assert_eq!(value_of::<u32>(&bytes), None);
+        assert_eq!(value_of::<u8>(&bytes_of(&256u32).expect("carried")), None);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::record::{RecordDecl, RecordSig};
 use crate::scope::{Place, Vars};
 use crate::stack::StackBudget;
 use crate::store::Tables as _;
-use crate::store::{FixedState, Limits, ResourceLimitExceeded};
+use crate::store::{FixedState, Limits, ResourceLimitExceeded, count32};
 use crate::syntax::{Block, ConRef, DataId, DefId, RecordId, SortRef, Terms, TmId};
 use crate::trace::{TaskState, Trace};
 use crate::trust::{Admission, TrustedAdmission};
@@ -356,6 +356,10 @@ struct Shelves {
 struct Shelf(RwLock<Names>);
 
 impl Shelves {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the top bits of a hash, as many as SHELVES has: a number below SHELVES"
+    )]
     fn of(name: &str) -> usize {
         (FixedState::default().hash_one(name) >> (u64::BITS - SHELVES.ilog2())) as usize
     }
@@ -963,7 +967,7 @@ fn out_of_scope(view: View<'_>, limits: Limits, asked: Asked<'_>) -> Option<Erro
         }
         Asked::Data(..) | Asked::Record(_) | Asked::Written(_) => return None,
     };
-    let levels = levels.len() as u32;
+    let levels = count32(levels.len());
     walked(view, limits, |st| {
         (all.into_iter()).try_for_each(|(ty, body)| in_scope(view, st, name, levels, ty, body))
     })
@@ -1025,7 +1029,7 @@ impl Checking {
         let sees = Sees {
             own: self.own.mark,
             also: self.board.mark,
-            nodes: self.shared.len() as u32,
+            nodes: count32(self.shared.len()),
         };
         Worker {
             load: self,
@@ -1436,8 +1440,8 @@ impl PreparedRecord {
         let np = u32::try_from(decl.params.len()).expect("parameter count fits u32");
         let universe = ts.add(crate::syntax::Tm::Type(ts.level(decl.level.clone())));
         let scoped = (0..decl.params.len())
-            .map(|k| (ts.field(decl.params, k).1, k as u32))
-            .chain((0..decl.fields.len()).map(|i| (ts.field(decl.fields, i).1, np + i as u32)))
+            .map(|k| (ts.field(decl.params, k).1, count32(k)))
+            .chain((0..decl.fields.len()).map(|i| (ts.field(decl.fields, i).1, np + count32(i))))
             .chain([(universe, 0)]);
         st.met.begin(decl.block);
         for (t, depth) in scoped {
@@ -2948,7 +2952,7 @@ impl Globals {
     /// The names of the items prepared from now on begin with `prefix`, their module's name and a dot. Each keeps its length, for whoever must tell `x.y` of `m` from `y` of `m.x`; no
     /// check reads it. It gives the length that held until now.
     pub fn set_home(&mut self, prefix: usize) -> usize {
-        std::mem::replace(&mut self.home, prefix as u32) as usize
+        std::mem::replace(&mut self.home, count32(prefix)) as usize
     }
 
     /// The rank that the definitions prepared from now on get.

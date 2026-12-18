@@ -18,6 +18,7 @@ use crate::{FrontError, FrontErrorKind};
 use antt_terms::Globals;
 use antt_terms::globals::DataName;
 use antt_terms::level::{Level, LevelParam};
+use antt_terms::store::count32;
 use antt_terms::syntax::{ConRef, DefId, Ix, Lit, MetaId, RecordId, SortRef, Terms, Tm, TmId};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -60,7 +61,7 @@ impl Locals {
     /// (docs/listing.md, "What a name means in core text").
     fn push_label(&mut self, x: &str) {
         let x: Rc<str> = Rc::from(x);
-        let depth = self.names.len() as u32;
+        let depth = count32(self.names.len());
         self.index.entry(x.clone()).or_default().push(depth);
         self.names.push(Some(x));
     }
@@ -85,8 +86,8 @@ impl Locals {
     fn index_of(&self, x: &str, past: u32) -> Result<u32, u32> {
         let depths = self.index.get(x).map_or(&[][..], Vec::as_slice);
         match depths.len().checked_sub(1 + past as usize) {
-            Some(k) => Ok((self.names.len() - 1 - depths[k] as usize) as u32),
-            None => Err(past - depths.len() as u32),
+            Some(k) => Ok(count32(self.names.len() - 1 - depths[k] as usize)),
+            None => Err(past - count32(depths.len())),
         }
     }
 }
@@ -1178,7 +1179,7 @@ impl<'g> Scope<'g> {
             // levels are compared as levels are everywhere, by value: `ℓ ⊔ 0` is `ℓ`
             let mut own = levels.len() == self.level_params.len();
             for (k, l) in levels.iter().enumerate() {
-                own &= self.level(l)? == Level::param(LevelParam(k as u32), 0);
+                own &= self.level(l)? == Level::param(LevelParam(count32(k)), 0);
             }
             if own {
                 return Ok(ts.add(Tm::Var(Ix(i))));
@@ -1516,7 +1517,7 @@ impl<'g> Scope<'g> {
             RawLevel::Var(a, span) => match self.level_params.iter().position(|p| p == a) {
                 Some(i) => {
                     self.note(*span, RefKind::LevelParam, None);
-                    Level::param(LevelParam(i as u32), 0)
+                    Level::param(LevelParam(count32(i)), 0)
                 }
                 None => {
                     return Err(self.err(

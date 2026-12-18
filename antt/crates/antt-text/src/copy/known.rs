@@ -10,6 +10,7 @@
 //! Whatever else stands at a head is stuck, and the type counts as not known. So of a well-typed term an answer may be missing, and is never wrong.
 
 use super::{Names, Part, Referent, TypeHead, Walk};
+use antt_terms::store::count32;
 use antt_terms::syntax::{ConRef, DefId, Fields, Ix, LitId, Name, RecordId, SortRef, Tm, TmId};
 
 /// What stands for the free variables of a term, the innermost first: the index, plus one, of its first cell in [`Walk::put_in`], and 0 for the empty list. A
@@ -91,7 +92,7 @@ impl Walk<'_, '_> {
     fn with(&self, env: Env, what: Option<Closed>) -> Env {
         let mut cells = self.put_in.borrow_mut();
         cells.push(PutIn::For { what, rest: env });
-        Env(cells.len() as u32)
+        Env(count32(cells.len()))
     }
 
     /// The list for a term that is met under `open` names, with nothing put in. (One cell serves every term that is met at one depth in a row.)
@@ -104,7 +105,7 @@ impl Walk<'_, '_> {
         }
         let mut cells = self.put_in.borrow_mut();
         cells.push(PutIn::Met { open });
-        let env = Env(cells.len() as u32);
+        let env = Env(count32(cells.len()));
         self.last_met.set((open, env));
         env
     }
@@ -505,7 +506,7 @@ impl Walk<'_, '_> {
                         let ty = || {
                             let over = [put_in(&motive)].into_iter().chain(at);
                             let over = self.with_all(Env::default(), over);
-                            let var = |i: usize| ts.add(Tm::Var(Ix(i as u32)));
+                            let var = |i: usize| ts.add(Tm::Var(Ix(count32(i))));
                             let applied = (0..=indices).rev();
                             let applied =
                                 applied.fold(var(indices + 1), |f, i| ts.add(Tm::App(f, var(i))));

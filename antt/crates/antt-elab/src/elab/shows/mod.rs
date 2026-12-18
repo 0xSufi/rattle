@@ -5980,9 +5980,9 @@ impl<'a> Elab<'a> {
         }
         // (A side that was too large to write out names `let`s. It is not computed, as when it was not shown at all. Any side may name one that holds the constant of an `unfold … in`.)
         let (deeper, held) = deeper.unzip();
-        let depth = deeper
-            .as_ref()
-            .map_or(cx.k.lvl().0, |kinds| kinds.len() as u32);
+        let depth = deeper.as_ref().map_or(cx.k.lvl().0, |kinds| {
+            antt_terms::store::count32(kinds.len())
+        });
         let held = held.unwrap_or_else(|| unfold::HeldByLets::at(cx, self));
         let names_a_let = |(t, _): &(TmId, _)| {
             let (lets, mut one) = (
@@ -12088,13 +12088,18 @@ impl Cx {
         let mut kinds = Vec::from_iter((0..n).rev().map(|i| kind_of(st, self.k.value(st, i))));
         kinds.extend(names.kinds.iter().skip(n as usize));
         (names.unwritable.iter_mut().skip(n as usize)).for_each(|it| *it = false);
-        derived::free_levels(el.terms(), goal, kinds.len() as u32, &mut |l| {
-            if let Some(told) = names.records.get_mut(l as usize)
-                && !matches!(told, Some(antt_text::copy::TypeHead::Whole(..)))
-            {
-                *told = type_at_sight_of(&self.k, st, l).or(*told);
-            }
-        });
+        derived::free_levels(
+            el.terms(),
+            goal,
+            antt_terms::store::count32(kinds.len()),
+            &mut |l| {
+                if let Some(told) = names.records.get_mut(l as usize)
+                    && !matches!(told, Some(antt_text::copy::TypeHead::Whole(..)))
+                {
+                    *told = type_at_sight_of(&self.k, st, l).or(*told);
+                }
+            },
+        );
         self.job_over(el, kinds, goal, names, wide, lets)
     }
 
@@ -12109,7 +12114,7 @@ impl Cx {
         wide: bool,
         read: &[(TmId, u32)],
     ) -> Result<NfSpec, String> {
-        let (n, ts) = (kinds.len() as u32, el.terms());
+        let (n, ts) = (antt_terms::store::count32(kinds.len()), el.terms());
         let is_dim: Vec<bool> = kinds.iter().map(|k| *k == LevelKind::Dim).collect();
         let mut lets = self.written_lets_named_by(ts, goal, n, read);
         let (mut opened, wholes) = self.written.opened_in(ts, &lets, (goal, n));

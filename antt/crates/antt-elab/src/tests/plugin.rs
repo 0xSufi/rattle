@@ -4633,6 +4633,49 @@ fn a_host_asks_where_an_antt_term_ends() {
     assert_eq!(spaced.ok(), Some(7));
 }
 
+/// A host's text of 2 GiB or more is refused before a lexer reads it from a place on, and so is a stretch that ends past 2 GiB: a place
+/// there is none that a span can say, and none is cut to 32 bits or taken for a ticket. A stretch near the start of such a text is read,
+/// and one byte shorter the whole text is. (`crate::token::reached`; docs/narrowing-casts.md.)
+#[test]
+#[ignore = "it holds a text of 2 GiB in memory: run it after a change to how a lexer is made of a text"]
+fn a_hosts_text_of_2_gib_is_refused_where_a_place_would_not_fit_a_span_and_one_byte_shorter_is_read()
+ {
+    const HEAD: &str = "{ a } use lib.M.{a, b};";
+    let none = crate::token::Guests::NONE;
+    let len = 1usize << 31;
+    let mut bytes = vec![b' '; len];
+    bytes[..HEAD.len()].copy_from_slice(HEAD.as_bytes());
+    bytes[len - 2..].copy_from_slice(b"aa");
+    let mut src = String::from_utf8(bytes).expect("a text");
+    let tree = HEAD.find("lib").expect("the tree");
+    let too_large = |it: Refusal| {
+        let said = it.message.finding();
+        assert_eq!(said, "this file is 2 GiB or larger");
+    };
+    assert!(!Span::reaches(src.len()));
+    too_large(crate::plugin::term_end(&src, 1, "}", &[], none).expect_err("2 GiB"));
+    too_large(crate::plugin::use_tree_end(&src, tree).expect_err("2 GiB"));
+    let last = Span::new(len - 1, len);
+    assert!(last.holds_in(&src));
+    too_large(crate::plugin::tokens_in_term(&src, last, &[], none).expect_err("past 2 GiB"));
+    assert!(crate::token::lex(&src).is_err());
+    // (a stretch that ends below 2 GiB is read as ever: its lexer reads no further than its end)
+    let near = crate::plugin::tokens_in_term(&src, Span::new(2, 3), &[], none);
+    assert!(near.is_ok_and(|toks| toks.toks[0].span == Span::new(2, 3)));
+    // one byte shorter: every place is one that a span says
+    src.truncate(len - 1);
+    assert!(Span::reaches(src.len()));
+    assert_eq!(
+        crate::plugin::term_end(&src, 1, "}", &[], none).ok(),
+        Some(4)
+    );
+    let end = crate::plugin::use_tree_end(&src, tree).ok();
+    assert_eq!(end, HEAD.find(';'));
+    let last = Span::new(len - 2, len - 1);
+    let read = crate::plugin::tokens_in_term(&src, last, &[], none);
+    assert!(read.is_ok_and(|toks| toks.toks[0].span == last));
+}
+
 /// In a text that brings in `calc {◌}`, the word is reserved from the header's end on: it begins a use and nothing else
 /// is called so. Behind a dot it is a name like any other, and a text that does not bring the syntax in is untouched.
 #[test]

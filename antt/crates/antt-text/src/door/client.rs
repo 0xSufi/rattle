@@ -429,11 +429,11 @@ pub fn answer(mut b: Bytes<'_>) -> Option<Answer> {
         }),
     };
     let cost = TaskCost {
-        toil: (b.number::<u128>()?.checked_sub(1).map(|it| it as u64)).or((!matches!(
-            said,
-            Said::Limit(_)
-        ))
-        .then_some(0)),
+        // (toil that 64 bits cannot say is no answer of a kernel: it is never cut to them)
+        toil: match b.number::<u128>()?.checked_sub(1) {
+            Some(it) => Some(u64::try_from(it).ok()?),
+            None => (!matches!(said, Said::Limit(_))).then_some(0),
+        },
         steps: b.number()?,
         peak_store_bytes: b.number()?,
         peak_charged_bytes: b.number()?,
@@ -709,5 +709,32 @@ impl<K: Kernel + ?Sized> Behind for Client<K> {
         let alone = self.alone(write);
         self.bindings.lock().expect(LOST).push((to, alone));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An answer says its toil as one more than it is. Toil that 64 bits cannot say makes the bytes no answer: cut to 64 bits, 2⁶⁴ + 7
+    /// would be read as 7.
+    #[test]
+    fn toil_that_64_bits_say_is_read_whole_and_more_is_no_answer_and_never_its_low_bits() {
+        let toil_of = |one_more: u128| {
+            let mut bytes = vec![0];
+            antt_bytes::wire::put(&mut bytes, one_more);
+            bytes.extend([0, 0, 0]);
+            answer(Bytes(&bytes)).map(|it| it.cost.toil)
+        };
+        assert_eq!(toil_of(0), Some(Some(0)));
+        assert_eq!(toil_of(8), Some(Some(7)));
+        assert_eq!(toil_of(u128::from(u64::MAX) + 1), Some(Some(u64::MAX)));
+        for more in [
+            u128::from(u64::MAX) + 2,
+            u128::from(u64::MAX) + 9,
+            u128::MAX,
+        ] {
+            assert_eq!(toil_of(more), None, "{more}");
+        }
     }
 }

@@ -1057,7 +1057,7 @@ fn brought_hash(name: &str, home: &antt_text::show::Home) -> Digest {
     let plain = !operator && !shared && mounted == name && applied.is_empty();
     // (This read does not know where the item's module ends, so it counts every start at or above the item. That may be more ways than a print
     // can use, and never fewer.)
-    let ways = home.ways_to(name, Some(name.len() as u32));
+    let ways = home.ways_to(name, Some(antt_terms::store::count32(name.len())));
     let written = ways.first().map_or(name.into(), |way| way.text(name));
     // (the two short answers say all only where there is no further way)
     let one_way = ways.len() < 2;

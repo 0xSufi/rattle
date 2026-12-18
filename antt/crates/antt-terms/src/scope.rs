@@ -8,7 +8,7 @@ use crate::data::{ConDecl, DataDecl, PathCon};
 use crate::error::{Error, ErrorKind};
 use crate::eval::Ev;
 use crate::level::Level;
-use crate::store::Tables;
+use crate::store::{Tables, count32};
 use crate::syntax::{ConRef, SortRef, Terms, Tm, TmId};
 use crate::value::Store;
 
@@ -117,7 +117,7 @@ impl<'a, 'v> Scope<'a, 'v> {
             entered: Vec::new(),
             others: Vec::new(),
             near: 0,
-            terms: terms as u32,
+            terms: count32(terms),
             root,
             binder: root,
             nlevels,
@@ -125,7 +125,7 @@ impl<'a, 'v> Scope<'a, 'v> {
     }
 
     fn enter(&mut self, st: &mut Store<'v>, class: Class) {
-        let place = self.entered.len() as u32;
+        let place = count32(self.entered.len());
         self.others.extend((class != Class::Term).then_some(place));
         self.near = self.near << 1 | u64::from(class != Class::Term);
         self.entered.push(class);
@@ -135,7 +135,7 @@ impl<'a, 'v> Scope<'a, 'v> {
 
     /// What a node sees of this context. Two contexts that give the same have the same class at each index that it may name.
     fn seen(&self, reach: Reach) -> Seen {
-        let (depth, mut left) = (self.entered.len() as u32, self.near & reach.named);
+        let (depth, mut left) = (count32(self.entered.len()), self.near & reach.named);
         let near = std::iter::from_fn(|| {
             let index = (left != 0).then(|| left.trailing_zeros());
             left &= left.wrapping_sub(1);
@@ -203,7 +203,7 @@ impl Reach {
 
     /// The same from outside so many binders.
     fn outside(self, binders: usize) -> Reach {
-        let by = binders.min(64) as u32;
+        let by = u32::try_from(binders.min(64)).unwrap_or(64);
         let unknown = if self.bound > 64 {
             !u64::MAX.checked_shr(by).unwrap_or(0)
         } else {
@@ -212,7 +212,7 @@ impl Reach {
         let named = self.named.checked_shr(by).unwrap_or(0) | unknown;
         let bound = match self.bound {
             u32::MAX => u32::MAX,
-            bound => bound.saturating_sub(binders as u32),
+            bound => bound.saturating_sub(u32::try_from(binders).unwrap_or(u32::MAX)),
         };
         Reach { bound, named }
     }
@@ -500,7 +500,8 @@ fn scope_check<'v>(
             let past = (i.0 as usize).checked_sub(sc.entered.len());
             let class = match past {
                 None => Some(sc.entered[sc.entered.len() - 1 - i.0 as usize]),
-                Some(i) => (sc.outer)(st, i as u32),
+                // (an index is a u32, so what is left of it is one)
+                Some(i) => u32::try_from(i).ok().and_then(|i| (sc.outer)(st, i)),
             };
             match class {
                 Some(Class::Dim) => (

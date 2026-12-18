@@ -34,6 +34,7 @@ use antt_terms::published::Items;
 use antt_terms::published::Table as Rows;
 use antt_terms::record::RecordDecl;
 use antt_terms::store::FixedHasher;
+use antt_terms::store::count32;
 use antt_terms::syntax::{ConRef, DataId, DefId, RecordId, SortRef, Terms, Tm, TmId};
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -640,14 +641,14 @@ fn data_hash(ts: &Terms, names: &dyn RefNames, d: &DataDecl) -> Digest {
     own_home(names, d.home, &mut h);
     h.u32(d.level_params);
     hash_level(&d.level, &mut h);
-    h.u32(d.sorts.len() as u32);
+    h.u32(count32(d.sorts.len()));
     for s in &d.sorts {
         h.str(&s.name);
         h.u32(s.nindices);
         hash_term_into(ts, names, s.formation_ty, &mut h);
         hash_term_into(ts, names, s.elim_ty, &mut h);
     }
-    h.u32(d.cons.len() as u32);
+    h.u32(count32(d.cons.len()));
     for c in &d.cons {
         h.str(&c.name);
         h.u32(c.sort);
@@ -655,7 +656,7 @@ fn data_hash(ts: &Terms, names: &dyn RefNames, d: &DataDecl) -> Digest {
         hash_term_into(ts, names, c.ctor_ty, &mut h);
         hash_term_into(ts, names, c.ctor_tm, &mut h);
         if let Some(p) = &c.path {
-            h.u32(p.boundary.len() as u32);
+            h.u32(count32(p.boundary.len()));
             for &(f, t) in &p.boundary {
                 match f {
                     Face::End { dim, end } => {
@@ -690,7 +691,7 @@ fn record_hash(ts: &Terms, names: &dyn RefNames, d: &RecordDecl) -> Digest {
     hash_level(&d.level, &mut h);
     hash_term_into(ts, names, d.formation_ty, &mut h);
     for run in [d.params, d.fields] {
-        h.u32(run.len() as u32);
+        h.u32(count32(run.len()));
         for k in 0..run.len() {
             let (f, a) = ts.field(run, k);
             h.str(&ts.name_str(f));
@@ -772,7 +773,7 @@ fn trees_under(ts: &Terms, names: &dyn RefNames, root: TmId) -> Table<TmId> {
             }
         }
         if todo.len() == before {
-            let next = records.len() as u32;
+            let next = count32(records.len());
             trees.insert(t, *records.entry(h.finish()).or_insert(next));
         }
     }
@@ -856,7 +857,7 @@ impl RefNames for BoundNamesToo<'_> {
 pub fn encode_level(l: &antt_terms::level::Level, out: &mut dyn FnMut(&[u8])) {
     let (constant, params) = l.summands();
     out(&constant.to_le_bytes());
-    out(&(params.len() as u32).to_le_bytes());
+    out(&count32(params.len()).to_le_bytes());
     for (p, n) in params {
         out(&p.0.to_le_bytes());
         out(&n.to_le_bytes());
@@ -868,7 +869,7 @@ fn hash_level(l: &antt_terms::level::Level, h: &mut Sha256) {
 }
 
 fn hash_levels(ts: &Terms, ls: antt_terms::syntax::LevelArgs, h: &mut Sha256) {
-    h.u32(ls.len() as u32);
+    h.u32(count32(ls.len()));
     for k in 0..ls.len() {
         ts.with_level(ts.level_arg_id(ls, k), |l| hash_level(l, h));
     }
@@ -915,7 +916,7 @@ impl TermEncoder<'_> {
 
     /// Write `t`: a back-reference, or its record ([`Self::record`]).
     fn visit(&mut self, t: TmId, work: &mut Vec<Work>) {
-        let ordinal = self.seen.len() as u32;
+        let ordinal = count32(self.seen.len());
         let key = self.trees.as_ref().map(|trees| trees[&t]).ok_or(t);
         match self.seen.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => {
@@ -975,7 +976,7 @@ impl TermEncoder<'_> {
                 } else {
                     10
                 });
-                self.h.u32(fs.len() as u32);
+                self.h.u32(count32(fs.len()));
                 // each field: its name, then its term — pushed last field first
                 for k in (0..fs.len()).rev() {
                     let (f, a) = ts.field(fs, k);
@@ -1005,7 +1006,7 @@ impl TermEncoder<'_> {
                 let (sort, con) = self.names.con_key(c);
                 self.item(ItemRef::Data(c.data), &sort);
                 self.h.str(&con);
-                self.h.u32(args.len() as u32);
+                self.h.u32(count32(args.len()));
                 work.extend((0..args.len()).rev().map(|k| Work::Node(ts.arg(args, k))));
             }
             Tm::RecordTy(r, ls) => {
@@ -1094,7 +1095,7 @@ impl TermEncoder<'_> {
                 };
                 self.h.u8(tag);
                 let kids = ts.children(t);
-                self.h.u32(kids.len() as u32);
+                self.h.u32(count32(kids.len()));
                 work.extend(kids.into_iter().rev().map(Work::Node));
             }
         }

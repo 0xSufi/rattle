@@ -26,6 +26,7 @@
 // walked by this file's tests alone, which assert on each entry by itself.)
 #![allow(clippy::disallowed_types)]
 
+use antt_terms::store::count32;
 use antt_terms::syntax::{Fields, Name, Terms, Tm, TmId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -103,7 +104,7 @@ impl MetaNumbers {
         match of_holes.binary_search_by_key(&m, |(id, _)| *id) {
             Ok(k) => of_holes[k].1,
             // (`before` of those that were made before it stand for holes)
-            Err(before) => self.holes + m - before as u32,
+            Err(before) => self.holes + m - count32(before),
         }
     }
 
@@ -297,7 +298,7 @@ impl Names {
         match self.base_ids.get(base) {
             Some(&id) => id,
             None => {
-                let id = self.bases.len() as u32;
+                let id = count32(self.bases.len());
                 self.bases.push(Base::default());
                 self.base_ids.insert(Arc::from(base), id);
                 id
@@ -842,7 +843,7 @@ impl<'g> Printer<'g> {
         let n = spine.len();
         let mut used = vec![false; n];
         let mut mark = |under: usize, sub: TmId| {
-            let (free, visited) = self.free.borrow_mut().of(ts, sub, under as u32);
+            let (free, visited) = self.free.borrow_mut().of(ts, sub, count32(under));
             self.walked.set(self.walked.get() + visited);
             for k in free {
                 // index k under `under` of the spine's binders is binder (under − 1 − k)
@@ -1039,7 +1040,7 @@ impl<'g> Printer<'g> {
             Some(n) if self.levels_written => n.to_string(),
             Some(n) => self.q(n).into_owned(),
             None => match self.spare_levels {
-                Some(name) => name(a.0 - self.level_names.len() as u32),
+                Some(name) => name(a.0 - count32(self.level_names.len())),
                 None => format!("α{}", a.0),
             },
         })
@@ -1238,7 +1239,7 @@ impl<'g> Printer<'g> {
                         // (field i stands under the i fields before it)
                         let (past, visited) = self.free.borrow_mut().past(ts, ts.field(fs, i).1);
                         self.walked.set(self.walked.get() + visited);
-                        later |= past > i as u32;
+                        later |= past > count32(i);
                     }
                 }
                 for i in 0..fs.len() {
@@ -2095,7 +2096,7 @@ impl FreeIndices {
                 work.push((node, binders, true));
             }
             let (under, free) = (met.len(), &self.known[&node]);
-            if free.told >= free.past.min(under as u32) {
+            if free.told >= free.past.min(count32(under)) {
                 let places = (free.first.iter()).map_while(|i| under.checked_sub(1 + *i as usize));
                 places.for_each(|at| met[at] = true);
             } else if self.entered.insert(node) {
@@ -2190,7 +2191,7 @@ pub(crate) fn fields_used(
     let mut used = vec![false; chain.iter().map(|(_, fs)| fs.len() - 1).sum()];
     let mut visited = 0;
     let mut mark = |under: usize, sub: TmId| {
-        let (free, more) = free.of(ts, sub, under as u32);
+        let (free, more) = free.of(ts, sub, count32(under));
         visited += more;
         // (index i under `under` of the chain's binders is binder under − 1 − i)
         for i in free.into_iter().take_while(|&i| (i as usize) < under) {

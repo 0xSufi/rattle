@@ -267,7 +267,7 @@ impl<'b> ReadsIn<'b> {
         if c.take(4)? != b"ARD2" {
             return Err("no ARD2 magic".into());
         }
-        let n_names = c.uint()? as usize;
+        let n_names = c.size()?;
         let mut names: Vec<&'b str> = Vec::with_capacity(n_names.min(1 << 16));
         for _ in 0..n_names {
             names.push(c.str()?);
@@ -276,15 +276,15 @@ impl<'b> ReadsIn<'b> {
             true => Ok(ix),
             false => Err(format!("read name index {ix} of {}", names.len())),
         };
-        let n_reads = c.uint()? as usize;
+        let n_reads = c.size()?;
         let mut reads = Vec::with_capacity(n_reads.min(1 << 16));
         for _ in 0..n_reads {
             let tag = c.take(1)?[0];
             let kind =
                 ReadKind::of_tag(tag).ok_or_else(|| format!("unknown read kind tag {tag}"))?;
-            let name = named(c.uint()? as usize)?;
+            let name = named(c.size()?)?;
             let hash = Digest(c.hash()?);
-            let owner = match c.uint()? as usize {
+            let owner = match c.size()? {
                 0 => None,
                 ix => Some(named(ix - 1)?),
             };

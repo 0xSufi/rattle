@@ -46,6 +46,7 @@
 //! ([`Iota`]).
 
 use crate::level::{Level, LevelParam};
+use crate::store::count32;
 use crate::syntax::{
     Args, Block, ConRef, DataId, Fields, Ix, LevelArgs, Name, SortRef, Terms, Tm, TmId, ix_at,
     raised,
@@ -427,7 +428,7 @@ impl DataDecl {
         let fields = || (0..con.kinds.len()).filter(|k| known(*k));
         let is_a_fields_type = |p: usize| {
             fields()
-                .any(|k| ts.get(ts.field(con.fields, k).1) == Tm::Var(Ix((n + k - 1 - p) as u32)))
+                .any(|k| ts.get(ts.field(con.fields, k).1) == Tm::Var(Ix(count32(n + k - 1 - p))))
         };
         let is_a_universe = |l: u32| {
             let level = Level::param(LevelParam(l), 0);
@@ -579,7 +580,7 @@ pub(crate) fn derive(
 }
 
 fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Result<DataDecl, Over> {
-    let nlp = sig.level_names.len() as u32;
+    let nlp = count32(sig.level_names.len());
     let own = identity_level_args(ts, nlp);
     // κ, the eliminator's own level parameter, after {α₀ … α_{n-1}}
     let kappa = Level::param(crate::level::LevelParam(nlp), 0);
@@ -619,7 +620,7 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
     // the term for constructor `ci` at `depth`: `c x̄`, x̄ the variables at `field_lv`; or, for a constructor with
     // dimensions, `c{ᾱ} ps x̄ r̄`, r̄ the terms `dims`
     let con_at = |ci: usize, field_lv: &[usize], depth: usize, dims: &[TmId]| {
-        let (data, con) = (id, ci as u32);
+        let (data, con) = (id, count32(ci));
         let fields = field_lv.iter().map(|&l| var_at(ts, depth, l));
         if sig.cons[ci].dims.is_empty() {
             let fields: Vec<TmId> = fields.collect();
@@ -738,7 +739,7 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
                     fields.push((ts.name(name), ty));
                     kinds.push(FieldKind::Rec {
                         sort: *sort,
-                        arity: doms.len() as u32,
+                        arity: count32(doms.len()),
                         indices: ts.args(&idx),
                     });
                 }
@@ -792,14 +793,14 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
         cons.push(ConDecl {
             name: c.name.as_str().into(),
             sort: c.sort,
-            dims: nd as u32,
+            dims: count32(nd),
             path,
             fields: flds,
             // (field k's type stands under Γ_P and the k earlier fields, its innermost variables;
             // the walk is not counted: it looks at the copy just built, which was)
             composes: (fields.iter().enumerate())
                 .map(|(k, &(_, a))| {
-                    Composes::when_it_mentions_one(mentions_between(ts, a, 0..k as u32).0)
+                    Composes::when_it_mentions_one(mentions_between(ts, a, 0..count32(k)).0)
                 })
                 .collect(),
             target_indices: ts.args(&target),
@@ -807,7 +808,7 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
                 .iter()
                 .any(|k| matches!(k, FieldKind::Rec { indices, .. } if !indices.is_empty())),
             kinds,
-            method_index: ci as u32,
+            method_index: count32(ci),
             ctor_ty,
             ctor_tm,
             iota: Iota {
@@ -1131,9 +1132,9 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
         budget.check(ts)?;
         // P_j : (δ : Δ_j) → (x : X_j ps δ) → Type κ
         let here = np + j;
-        let delta = delta_at(j as u32, here)?;
+        let delta = delta_at(count32(j), here)?;
         let ni = delta.len();
-        let dom = sort_generic(j as u32, here + ni, here);
+        let dom = sort_generic(count32(j), here + ni, here);
         let p_ty = pis(ts, &delta, ts.add(Tm::Pi(ts.name("x"), dom, type_k)));
         let pname = if ns == 1 {
             "P".to_string()
@@ -1344,14 +1345,17 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
         let formation_ty = pis(
             ts,
             &params,
-            pis(ts, &delta_at(si as u32, np)?, ts.add(Tm::Type(lvl))),
+            pis(ts, &delta_at(count32(si), np)?, ts.add(Tm::Type(lvl))),
         );
         // elim_X : (ps P̄ m̄) → (δ : Δ) → (x : X ps δ) → P_X δ x
         let mut tele = prefix.clone();
-        let delta = delta_at(si as u32, depth_x)?;
+        let delta = delta_at(count32(si), depth_x)?;
         let ni = delta.len();
         tele.extend(delta.iter().copied());
-        tele.push((ts.name("x"), sort_generic(si as u32, depth_x + ni, depth_x)));
+        tele.push((
+            ts.name("x"),
+            sort_generic(count32(si), depth_x + ni, depth_x),
+        ));
         let depth_r = depth_x + ni + 1;
         let p = var_at(ts, depth_r, motive_level(si));
         let ds: Vec<_> = (0..ni).map(|i| var_at(ts, depth_r, depth_x + i)).collect();
@@ -1362,11 +1366,11 @@ fn derive_within(ts: &Terms, id: DataId, sig: &DataSig, budget: &Budget) -> Resu
             .iter()
             .enumerate()
             .filter(|(_, c)| c.sort as usize == si)
-            .map(|(i, _)| i as u32)
+            .map(|(i, _)| count32(i))
             .collect();
         sorts.push(SortDecl {
             name: s.name.as_str().into(),
-            nindices: ni as u32,
+            nindices: count32(ni),
             formation_ty,
             elim_ty,
             cons: cons_of,
@@ -2190,7 +2194,7 @@ fn equation_of(ts: &Terms, phi: TmId, nd: usize) -> Option<Equation> {
     let atom = |t| match ts.get(t) {
         Tm::I0 => Some(Atom::End(false)),
         Tm::I1 => Some(Atom::End(true)),
-        Tm::Var(Ix(i)) if (i as usize) < nd => Some(Atom::Dim((nd - 1 - i as usize) as u32)),
+        Tm::Var(Ix(i)) if (i as usize) < nd => Some(Atom::Dim(count32(nd - 1 - i as usize))),
         _ => None,
     };
     let Tm::CofEq(a, b) = ts.get(phi) else {
@@ -2369,8 +2373,9 @@ impl WalkBudget {
         if self.own_levels.borrow().contains(&largs) {
             return true;
         }
-        let own = (0..largs.len())
-            .all(|k| ts.level_arg(largs, k) == Level::param(crate::level::LevelParam(k as u32), 0));
+        let own = (0..largs.len()).all(|k| {
+            ts.level_arg(largs, k) == Level::param(crate::level::LevelParam(count32(k)), 0)
+        });
         if own {
             self.own_levels.borrow_mut().insert(largs);
         }
@@ -2463,7 +2468,7 @@ impl BdryScope<'_> {
         // a work list, in pre-order (leftmost child on top): the
         // face terms scanned here are as deep as the source makes them and no probed pass has seen
         // them yet (`stack.rs`); binder arithmetic per child is `Terms::children_under`'s
-        let mut work = vec![(e, locals.len() as u32)];
+        let mut work = vec![(e, count32(locals.len()))];
         // a node already scanned under as many binders says nothing new (a violation returns at
         // once): one visit per (node, binders), linear in a term that shares subterms
         let mut seen: std::collections::HashSet<(TmId, u32), crate::store::FixedState> =

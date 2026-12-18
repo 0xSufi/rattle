@@ -63,11 +63,20 @@ impl Relative {
 /// The bit that marks a ticket. A text is shorter than this ([`Span::reaches`]), so no range of a text has it.
 const TICKET: u32 = 1 << 31;
 
+/// A byte's number as a span keeps it. One that 32 bits cannot say is kept as the last that they can, and never cut to its low bits, which
+/// would be another place of the text. No text that spans reach ([`Span::reaches`]) has that place, so [`Span::holds_in`] refuses it.
+#[inline]
+fn kept(byte: usize) -> u32 {
+    u32::try_from(byte).unwrap_or(u32::MAX)
+}
+
 impl Span {
+    /// The range `start..end` of a text that spans reach ([`Span::reaches`]: every reader of a text asks that first). Of a longer text, a
+    /// place from 2 GiB on is no range of it: [`Span::placed`] takes it for a ticket, and [`Span::holds_in`] refuses it.
     pub fn new(start: usize, end: usize) -> Span {
         Span {
-            start: start as u32,
-            end: end as u32,
+            start: kept(start),
+            end: kept(end),
         }
     }
 
@@ -181,16 +190,33 @@ pub struct LineMap {
 /// How far apart, in bytes, the marks within a long line stand ([`LineMap`]).
 const MARK_EVERY: u32 = 1024;
 
+/// The number of a byte, a line or a column of the part of a text that a [`LineMap`] is made of.
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "LineMap::new cuts the text to u32::MAX bytes, and counts no more lines or columns than bytes"
+)]
+fn said(place: usize) -> u32 {
+    place as u32
+}
+
 impl LineMap {
+    /// Of a text of 4 GiB or more, which no reader takes ([`Span::reaches`]), the map is of the part whose places 32 bits can say: so a
+    /// message about such a file is printed, and no place is cut to its low bits.
     pub fn new(src: &str) -> LineMap {
+        let mut end = src.len().min(u32::MAX as usize);
+        while !src.is_char_boundary(end) {
+            end -= 1;
+        }
+        let src = &src[..end];
         let mut starts = vec![0];
         for (i, b) in src.bytes().enumerate() {
             if b == b'\n' {
-                starts.push(i as u32 + 1);
+                starts.push(said(i + 1));
             }
         }
         let mut marks = Vec::new();
-        let ends = starts[1..].iter().copied().chain([src.len() as u32]);
+        let ends = starts[1..].iter().copied().chain([said(src.len())]);
         for (&start, end) in starts.iter().zip(ends) {
             // (a line of ordinary length is not gone through again)
             if end - start <= MARK_EVERY {
@@ -199,9 +225,9 @@ impl LineMap {
             let mut last = start;
             let line = &src[start as usize..end as usize];
             for (col, (i, _)) in line.char_indices().enumerate() {
-                let i = start + i as u32;
+                let i = start + said(i);
                 if i - last >= MARK_EVERY {
-                    marks.push((i, col as u32));
+                    marks.push((i, said(col)));
                     last = i;
                 }
             }
@@ -216,7 +242,7 @@ impl LineMap {
             Ok(i) => i,
             Err(i) => i - 1,
         };
-        (line as u32, self.starts[line])
+        (said(line), self.starts[line])
     }
 
     /// 1-based line and 1-based code-point column of byte offset `off` in `src`, the text this map
@@ -235,7 +261,8 @@ impl LineMap {
             "line_col: byte {off} is no position in a text of {} bytes (past its end, or inside a character): the position should have been checked before it was printed",
             src.len()
         );
-        let mut off = off.min(src.len() as u32);
+        // (a text too long for 32 bits has every place that they say)
+        let mut off = u32::try_from(src.len()).map_or(off, |len| off.min(len));
         while !src.is_char_boundary(off as usize) {
             off -= 1;
         }
@@ -325,6 +352,25 @@ mod tests {
     /// A position of the text is where counting lines and characters puts it; an offset that is
     /// no position of the text (inside a character, or past the end) fails the assertion that a
     /// test build has, so that a producer of positions that forgot its check is found.
+    /// A place that 32 bits cannot say is kept as the last that they say, which is a ticket's and holds in no text; never as its low bits,
+    /// which are a place of the text.
+    #[test]
+    fn a_place_past_32_bits_is_no_place_of_a_text_and_never_its_low_bits() {
+        let src = "abcdefgh";
+        let near = Span::new(3, 5);
+        assert_eq!((near.start, near.end, near.holds_in(src)), (3, 5, true));
+        let last = Span::new(u32::MAX as usize, u32::MAX as usize);
+        assert_eq!((last.start, last.end), (u32::MAX, u32::MAX));
+        for far in [u32::MAX as usize + 1, (1 << 32) + 3, usize::MAX] {
+            let at = Span::new(far, far + usize::from(far < usize::MAX));
+            assert_eq!((at.start, at.end), (u32::MAX, u32::MAX), "{far}");
+            assert!(!at.holds_in(src) && matches!(at.placed(), Placed::Ticket(_)));
+            // (a range that begins in the text and ends past 32 bits does not hold either)
+            assert!(!Span::new(3, far).holds_in(src));
+        }
+        assert!(Span::reaches((1 << 31) - 1) && !Span::reaches(1 << 31) && !Span::reaches(1 << 32));
+    }
+
     #[test]
     fn line_col_counts_and_a_test_build_refuses_what_is_no_position() {
         let src = "ab\nλ x";

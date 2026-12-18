@@ -44,6 +44,23 @@ fn the_real_end_is_below_the_u32_space() {
     }
 }
 
+/// A count that is narrowed outside a list's own next id (`store::count32`): what the readers, the writers and the elaborator say in 32 bits.
+#[test]
+fn a_count_that_32_bits_say_is_kept_whole_and_a_larger_one_is_a_limit_and_never_its_low_bits() {
+    use crate::store::count32;
+    for len in [0, 1, 4096, MAX_IDS as usize, u32::MAX as usize] {
+        assert_eq!(count32(len) as usize, len);
+    }
+    // (2³² + 7 cut to 32 bits is 7, which is another entry's number)
+    for len in [u32::MAX as usize + 1, (1 << 32) + 7, usize::MAX] {
+        refused_at(u32::MAX, || {
+            count32(len);
+        });
+    }
+    // (a count is no id of a list: where a test ends a list's ids early, a count of something else is still said)
+    ending_at(5, || assert_eq!(count32(70_000), 70_000));
+}
+
 #[test]
 fn reserved_ids() {
     let b = B::new();

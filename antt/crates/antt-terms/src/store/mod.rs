@@ -7,6 +7,16 @@ mod limits;
 pub use limits::*;
 pub(crate) mod table;
 
+/// A length of a list, or a place in one, as the `u32` that a term, a table or a file keeps. One that 32 bits cannot say ends the work with
+/// [`Resource::Ids`], as a list does that has no next id (`table::next_id`); it is never cut to its low bits, which are another entry's
+/// number, so that one thing would be taken for another. For a count that the elaborator, a reader or a writer narrows outside the term
+/// arena, which has its own refusal. The cost is one comparison. (It is not `next_id`: a count is no id of the list that is counted, and
+/// may be all that 32 bits say.)
+#[inline]
+pub fn count32(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or_else(|_| table::out_of_ids(u32::MAX))
+}
+
 /// The meters of a task. Past a limit they unwind with [`ResourceLimitExceeded`].
 pub trait Tables<'v> {
     /// Against the floor of the thread's stack.

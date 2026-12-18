@@ -178,7 +178,7 @@ fn naming(
     let mut checked = check_path_for(path, &text, opts, wanted)?;
     (checked.group_records).pop_if(|it| it.name == "the-name-asked-for");
     let its = (checked.decls).extract_if(.., |d| d.span.start as usize > src.len());
-    let at = (text.len() - written.len() - 1) as u32;
+    let at = antt_terms::store::count32(text.len() - written.len() - 1);
     let of_the_name = |e: &ElabError| e.kind == ElabErrorKind::Scope && e.span.start >= at;
     let refused = Vec::from_iter(its.flat_map(|d| d.errors).filter(of_the_name)).pop();
     let whole = |g| whole_name(&checked.table, &checked.globals, g);
