@@ -42,6 +42,31 @@ check_options() {
         result-impl-Result-T-E-{is_ok_and,is_err_and,2-or}
 }
 
+# What these say of a method's result is false, so the contracts of `core` and `alloc` must not give it.
+check_results() {
+    local option=core/tests/options/src/option.rt result=core/tests/options/src/result.rt
+    local slices=std/tests/collections/elements/src/slices.rt vectors=std/tests/collections/elements/src/vectors.rt
+
+    edit $option $'fn inspect(item: Option<u8>) -> Option<u8>\n    ensures { result ≡ item }' \
+        $'fn inspect(item: Option<u8>) -> Option<u8>\n    ensures { result ≡ None }'
+    edit $result 'Err n ↦ Err (ltb n 7) ]' 'Err n ↦ Err (ltb n 8) ]'
+    edit $result '[ Ok n ↦ n / 2 | Err n ↦ n / 4 ]' '[ Ok n ↦ n / 4 | Err n ↦ n / 2 ]'
+    edit $result $'fn inspect(item: Result<u8, u8>) -> Result<u8, u8>\n    ensures { result ≡ item }' \
+        $'fn inspect(item: Result<u8, u8>) -> Result<u8, u8>\n    ensures { result ≡ Ok 0 }'
+    edit $result $'fn inspect_err(item: Result<u8, u8>) -> Result<u8, u8>\n    ensures { result ≡ item }' \
+        $'fn inspect_err(item: Result<u8, u8>) -> Result<u8, u8>\n    ensures { result ≡ Err 0 }'
+    refuses core/tests/options option-inspect result-{or_else,map_or_else,inspect,inspect_err}
+
+    edit $slices 'items.new ≡ [ 7, 7, 7 ]' 'items.new ≡ [ 7, 7, 8 ]'
+    edit $slices 'specs.AllNeighbors (λ x y. leb y x)' 'specs.AllNeighbors (λ x y. leb x y)'
+    edit $slices $'requires { high / 2 < low / 2 }\n    ensures { result ≡ false }' \
+        $'requires { high / 2 < low / 2 }\n    ensures { result ≡ true }'
+    edit $vectors 'ensures { result ≡ [ 1, 3, 4 ] }' 'ensures { result ≡ [ 1, 3, 2, 4 ] }'
+    edit $vectors 'ensures { result ≡ [ 2, 4, 1 ] }' 'ensures { result ≡ [ 3, 4, 1 ] }'
+    refuses std/tests/collections/elements slices-sevens slices-{is_falling,has_rising_halves}-returns \
+        vectors-{without_dips,without_equal_halves}-returns
+}
+
 check_unchecked() {
     local source=core/tests/unchecked/src/lib.rt
 
