@@ -661,6 +661,12 @@ These are things the threat model says it does not claim. They are not recorded 
 - TM:256: a lost-wake bug planted in the lock passed std's proofs (P6).
 - TM:240: the model of the machine "is known to miss some rare runs" (P5).
 
+## C. Tasks that the hardening work itself left open
+
+Found while the plan's phases ran (`PROGRESS.md` has the evidence for each). These are not faults recorded by SR or TM.
+
+- **TOOL-01** · P1 · Move AnTT's pin from `nightly-2026-08-15` to stable Rust. Tried with rustc 1.100.1: the gate fails. Done when: (1) the lints that stable's clippy adds are fixed in a way that also passes the pinned nightly (at least `needless_range_loop` at `antt/tools/agda2antt/src/emit/decl.rs:2979` and four in `antt-elab`; clippy stopped there, so run `cargo clippy --workspace --all-targets --keep-going` to get the rest); (2) the Miri records (`miri.sh` in `crates/antt-appendvec`, `kernels/judge`, `kernels/proved`) are keyed on a nightly that is pinned for Miri alone, beside the stable compiler's version, since Miri ships only with nightly; (3) `rattle/MODULE.bazel` and `rattle/.bazelrc` pin the same stable release with its checksums, so that the bootstrap's stage 0 and Bazel build AnTT with one compiler; (4) `ci/antt-gate.sh`, `ci/bootstrap.sh` and both `bazel test` commands pass, and stages 4 and 5 are still equal.
+
 ## Needs outside people or calendar time (not attempted)
 
 None of these four can be done by the hardening work itself. Each is given a definition of done so that it can be handed over.

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# A release: a fresh bootstrap, and the binaries packed with their checksums. Started by hand, or by a tag.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: [self-hosted, linux, x64, rattle-large]
+    timeout-minutes: 900
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap
+        run: ci/bootstrap.sh
+      - name: Pack
+        run: ci/release.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/
