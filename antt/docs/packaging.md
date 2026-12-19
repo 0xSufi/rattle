@@ -282,7 +282,7 @@ Two small consequences of having no glob but of one's own children, worth statin
 
 Libraries have no versions; there is no `antt.toml`; sources lie under `<root>/src/`, or where the project file's `"src"` says (§2.2); the checker always reads the project file: there is no manifest-free mode.
 A file is a module because its parent says `mod B` or `pub mod B`; a library's root module is `src/Lib.antt`; a file under `src/` that no `mod` line names is refused; there are no cycles between files.
-A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `--interfaces` or `--recheck-links`, from an interface file, and from one of them alone; each library has a tree of its own, in which it sees its modules and what is mounted for it.
+A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `--interfaces` or `--recheck-links`, from an interface file, and from one of them alone; each library has a tree of its own, in which it sees its modules and what is mounted for it. Where AnTT can't tell, it refuses: a mount, if it can't look at the place where a file of that name would lie, or if a text above the mount can't be read or doesn't parse; and a module whose second place it can't look at.
 
 ### 2.2 The shape that follows
 
