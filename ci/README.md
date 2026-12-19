@@ -9,7 +9,8 @@ runner and by hand. Run them from anywhere; each moves to the repository's root.
 | `lean-build.sh` | `lake build` of the x86 model, the runner and the demo compiler. With `ANTT_HOME` set, also checks the AnTT copies of the model. | Every change under `x86-model/` | 12 core-minutes |
 | `bootstrap.sh` | The compiler's bootstrap from source, which fails unless its last two builds are equal byte for byte. Prints the result's checksum. | Weekly | 4 to 6 hours on 12 cores; 32 GiB |
 | `rattle-tests.sh` | `bazel test --define checked=off //...` and `bazel test //compiler:proved //compiler:verdicts`, with the compiler in `rattle/build/rattle`. | Nightly | 135 minutes on 12 cores; 32 GiB, 100 GB of disk |
-| `release.sh` | Packs `rattle`, `antt` and `antt-core` into one archive with a manifest and SHA-256 sums. | A release | About 20 minutes after a bootstrap |
+| `recheck.sh` | Rechecks the proofs of the compiler `verified` with AnTT alone and both kernels (`KERNEL=both`), and builds it from the MIR that was proved: the commands of `rattle/bootstrap/recheck/README.md`. | A release | As long as the bootstrap's first stage, then 35 minutes on 16 cores; 41 GB |
+| `release.sh` | Packs `rattle`, `antt` and `antt-core` into one archive with a manifest and SHA-256 sums. `RECHECK=1` first runs `recheck.sh`. | A release | About five hours more with `RECHECK=1` (5h14m on the build server); 41 GB |
 
 ## The runner
 
