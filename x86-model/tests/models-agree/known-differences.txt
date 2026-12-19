@@ -1,0 +1,2 @@
+# Differences between the models that are findings, each to be seen exactly as written.
+# NAME KIND FIELD, then `Lean VALUE` and `AnTT VALUE`. KIND is D (decoding) or E (execution).

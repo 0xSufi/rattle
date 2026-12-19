@@ -1,0 +1,6 @@
+{
+  "name": "ModelsAgree",
+  "src": "ModelsAgree",
+  "mounts": {"X86": "../../../x86/antt"},
+  "native-extensions": ["nat"]
+}

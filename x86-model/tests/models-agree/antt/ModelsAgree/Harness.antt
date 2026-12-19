@@ -1,0 +1,369 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- What the AnTT model computes for a sample: how it decodes the bytes, and what one instruction
+-- cycle does from the sample's state. `../../Driver.lean` is the same text for the Lean model, and
+-- `../../run.sh` compares the two outputs.
+use X86.Base.Address.{Bytes-loc, Contents, Contents-read, Contents-write, Loc, Loc-place, PAddr, pageBytes}
+use X86.Base.Bits
+use X86.Base.Bits.{Bits, Byte}
+use X86.Base.Prelude.{compareNat, ◌<ᵇ◌, ◌≤ᵇ◌}
+use X86.Base.Size.{Size16To32}
+use X86.Base.Table
+use X86.Chip.Chip.{Chip}
+use X86.Chip.Estimates.{Chip-knownResult}
+use X86.Chip.Standing.{Profile-seenOn, Vendor-profile}
+use X86.Config.Choice.{Choice}
+use X86.Config.Config.{CpuModel, Vendor}
+use X86.Config.Feature
+use X86.Config.Feature.{Feature, eqFeature}
+use X86.Config.Profile.{Policy-pick, Profile}
+use X86.Config.Vmx.{VmxSupport-absent}
+use X86.Decode.Decoder.{decode}
+use X86.Decode.Encodable.{decodeBytes}
+use X86.Decode.Head.{Dialect}
+use X86.Decode.Parser.{Parser}
+use X86.Encode.Encoder.{encode}
+use X86.Init.{
+  Bool, List, Nat, Option, [], addNat, divNat, eqNat, false, modNat, mulNat, some, subNat,
+  suc, true, zero, if◌then◌else◌, ◌!=◌, ◌#◌, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌,
+}
+use X86.Isa.{x86Isa}
+use X86.Machine.Memory.{Fence, RmwKind, StoreKind}
+use X86.Machine.Processor.{EntryPoint}
+use X86.Machine.Prog.{Exit, Prog}
+use X86.Machine.Request.{Req}
+use X86.State.Cet
+use X86.State.Control.{
+  Cr0-ofBits, Cr3-ofBits, Cr4-ofBits, Efer-known, Flags-ofBits, SystemFlags-ofBits,
+}
+use X86.State.Debug
+use X86.State.Fred
+use X86.State.Mode.{Mode}
+use X86.State.Mxcsr
+use X86.State.Regs
+use X86.State.Regs.{Gpr-number, Gpr-ofNumber, HiddenRegs-initial, Regs, VReg}
+use X86.State.Segment
+use X86.State.Segment.{
+  Selector-null, Selector-ofBits, Star-ofBits, SystemSegment-empty, ring0, ring3,
+}
+use X86.State.Tiles
+use X86.State.Translation.{Access, PageFaultCause, Translation}
+use X86.State.Uintr
+use X86.State.Virt
+use X86.State.X87
+use X86.Std.List
+use X86.Std.Option
+use X86.Syntax.Instr.{Instr}
+
+-- ## The processor
+
+-- The features of the processor that runs the samples.
+pub features : List Feature
+features = [
+  Feature.fpu, Feature.tsc, Feature.msr, Feature.cmpxchg8b, Feature.cmov, Feature.clflush,
+  Feature.mmx, Feature.fxsave, Feature.sse, Feature.sse2, Feature.sse3, Feature.ssse3,
+  Feature.sse41, Feature.sse42, Feature.popcnt, Feature.movbe, Feature.aes, Feature.pclmulqdq,
+  Feature.xsave, Feature.osxsave, Feature.avx, Feature.f16c, Feature.fma, Feature.cmpxchg16b,
+  Feature.fsgsbase, Feature.bmi1, Feature.bmi2, Feature.avx2, Feature.adx, Feature.lahf,
+  Feature.lzcnt, Feature.syscall, Feature.nx, Feature.longMode, Feature.rdtscp,
+]
+
+-- The chip whose functions give the results that the manuals leave undefined.
+pub chip : Vendor → Chip
+chip Vendor.intel = Chip.sapphireRapids
+chip Vendor.amd = Chip.zen4
+
+pub cpu : Vendor → CpuModel
+cpu v = record {
+  vendor = v;
+  cpuid = λ _ _. record { eax = 0 # 32; ebx = 0 # 32; ecx = 0 # 32; edx = 0 # 32 };
+  result = λ f n x. Option.getD (Chip-knownResult (chip v) f n x) (0 # n);
+  lacksMsr = λ _. true;
+  features = List.contains features;
+  vmx = VmxSupport-absent;
+}
+
+pub profile : Vendor → Profile
+profile v = Profile-seenOn (Vendor-profile v) (chip v)
+
+-- ## A sample
+
+pub record Sample : Type 0 where
+  -- 64-bit code, or else 32-bit code in long mode.
+  pub wide : Bool
+  pub vendor : Vendor
+  -- Answers `any`, modulo the bound plus one.
+  pub number : Nat
+  -- Answers `choice` where the profile admits it.
+  pub wish : Bool
+  -- Fills memory and the vector registers.
+  pub seed : Nat
+  pub rip : Nat
+  pub flags : Nat
+  pub fsBase : Nat
+  pub gsBase : Nat
+  -- The page whose translation faults.
+  pub unmapped : Nat
+  -- The page that holds user addresses: of each 8 bytes there, the last 3 are zero.
+  pub pointers : Nat
+  pub gpr : List Nat
+  pub code : List Byte
+
+pub mode : Sample → Mode
+mode s = if s.wide then Mode.long64 else Mode.compat32
+
+pub dialect : Sample → Dialect
+dialect s = record { cpu = cpu s.vendor; mode = mode s; apxEnabled = false; allSegments = false }
+
+-- A byte of memory before the instruction: the code at `rip`, and elsewhere a function of the
+-- address and the seed.
+pub byte : Sample → PAddr → Byte
+byte s a =
+    let filled = Bits.ofNat 8 ((a * 167 + a / 256 * 13 + s.seed) % 251) in
+    if (s.rip ≤ᵇ a) && (a <ᵇ s.rip + List.length s.code)
+    then List.getD s.code (a - s.rip) (0 # 8)
+    else if a / pageBytes != s.pointers then filled
+    else if a % 8 <ᵇ 5 then filled else 0 # 8
+
+pub memory : Sample → Contents
+memory s = Table.ofFn (byte s)
+
+pub vector : Sample → VReg → Bits 512
+vector s i =
+    Bits.ofNat 512
+      ((Bits.toNat i + 1 + s.seed) * 0x9E3779B97F4A7C15F39CC0605CEDC8341082276BF3A27251 % 2 ^ 256)
+
+-- Ring 3 in long mode, as an operating system sets it up for user code.
+pub registers : Sample → Regs
+registers s =
+    let d = Segment.flatData (Selector-ofBits (0x2B # 16)) ring3 in
+    record {
+      user = record {
+        gpr = Table.ofFn λ r. Bits.ofNat 64 (List.getD s.gpr (Gpr-number r) 0);
+        vec = Table.ofFn (vector s);
+        mask = Table.const (0 # 64);
+        rip = Bits.ofNat 64 s.rip;
+        flags = Flags-ofBits (Bits.ofNat 64 s.flags);
+        systemFlags = SystemFlags-ofBits (0x200 # 64);
+        mxcsr = Mxcsr.initial;
+        pkru = 0 # 32;
+        ssp = 0 # 64;
+        x87 = X87.initial;
+        tiles = Tiles.initial;
+        cs =
+            if s.wide
+            then Segment.flatCode64 (Selector-ofBits (0x33 # 16)) ring3
+            else Segment.flatCode32 (Selector-ofBits (0x23 # 16)) ring3;
+        ss = d;
+        ds = d;
+        es = d;
+        fs = record d { base = Bits.ofNat 64 s.fsBase };
+        gs = record d { base = Bits.ofNat 64 s.gsBase };
+      };
+      system = record {
+        ldtr = SystemSegment-empty (Selector-null ring0);
+        tr = record {
+          toSystemSegment = SystemSegment-empty (Selector-null ring0);
+          size = Size16To32.b32;
+        };
+        gdtr = record { base = 0x1000 # 64; limit = 0x37 # 16 };
+        idtr = record { base = 0 # 64; limit = 0xFFF # 16 };
+        cpl = ring3;
+        cr0 = Cr0-ofBits (0x80050033 # 64);
+        cr2 = 0 # 64;
+        cr3 = Cr3-ofBits (0x2000 # 64);
+        cr4 = Cr4-ofBits (0x50620 # 64);
+        cr8 = 0 # 4;
+        xcr0 = record {
+          x87 = true;
+          sse = true;
+          avx = true;
+          bndregs = false;
+          bndcsr = false;
+          opmask = false;
+          zmmHi256 = false;
+          hi16Zmm = false;
+          pkru = false;
+          tilecfg = false;
+          tiledata = false;
+          apx = false;
+        };
+        efer = Efer-known (0xD01 # 64);
+        debug = Debug.initial;
+        xss = 0 # 64;
+        xfd = 0 # 64;
+        xfdErr = 0 # 64;
+        pkrs = 0 # 32;
+        uintr = Uintr.initial;
+        pasid = 0 # 64;
+        userMsrCtl = 0 # 64;
+        star = Star-ofBits (0 # 64);
+        lstar = 0 # 64;
+        cstar = 0 # 64;
+        fmask = 0 # 64;
+        kernelGsBase = 0 # 64;
+        sysenter = record { cs = Selector-null ring0; rsp = 0 # 64; rip = 0 # 64; spare = 0 # 16 };
+        tscAux = 0 # 32;
+        tscAdjust = 0 # 64;
+        cet = Cet.initial;
+        fred = Fred.initial;
+        virt = Virt.initial;
+        pat = 0x0007040600070406 # 64;
+      };
+      hidden = HiddenRegs-initial;
+    }
+
+-- ## Decoding
+
+-- Where the parser ends on the bytes. `left` bytes are not used.
+pub data Parsed : Type 0 where
+  instr : (i : Instr) (left : Nat) → Parsed
+  invalid : (left : Nat) → Parsed
+  tooLong : (left : Nat) → Parsed
+  unmodelled : (left : Nat) → Parsed
+  -- The parser wants more bytes.
+  short : Parsed
+
+-- A choice that the parser meets: `mayReject` if `strict`, and otherwise `reserved`.
+pub record Met : Type 0 where
+  pub strict : Bool
+  pub choice : Choice
+
+-- Feeds the parser, going on past each choice. The choices come latest first.
+pub parse : Parser Instr → List Byte → List Met → Parsed × List Met
+parse (Parser.ret i) rest met = (Parsed.instr i (List.length rest), met)
+parse Parser.invalid rest met = (Parsed.invalid (List.length rest), met)
+parse Parser.tooLong rest met = (Parsed.tooLong (List.length rest), met)
+parse Parser.unmodelled rest met = (Parsed.unmodelled (List.length rest), met)
+parse (Parser.mayReject d p) rest met = parse p rest (record { strict = true; choice = d } ∷ met)
+parse (Parser.reserved d p) rest met = parse p rest (record { strict = false; choice = d } ∷ met)
+parse (Parser.next _) [] met = (Parsed.short, met)
+parse (Parser.next k) (b ∷ rest) met = parse (k b) rest met
+
+pub record Decoding : Type 0 where
+  pub parsed : Parsed
+  pub met : List Met
+  -- The bytes that `encode` gives for the instruction that `decodeBytes` finds.
+  pub again : Option (Option (List Nat))
+
+pub decoding : Sample → Decoding
+decoding s =
+    let y = parse (decode (dialect s)) s.code [] in
+    record {
+      parsed = y.0;
+      met = List.reverse y.1;
+      again =
+          Option.map (λ i. Option.map (λ bytes. List.map Bits.toNat bytes) (encode (dialect s) i))
+            (decodeBytes (dialect s) s.code);
+    }
+
+-- ## Running
+
+-- A request and its answer.
+pub data Item : Type 0 where
+  any : (bound answer : Nat) → Item
+  choice : (d : Choice) (answer : Bool) → Item
+  translate : (la : Nat) (acc : Access) (mapped : Bool) → Item
+  fetch : (loc : Loc) (bytes : List Nat) → Item
+  load : (loc : Loc) (value : Nat) → Item
+  store : (kind : StoreKind) (loc : Loc) (bytes : List Nat) → Item
+  rmw : (who : RmwKind) (loc : Loc) (old new : Nat) → Item
+  fence : (f : Fence) → Item
+  persist : Item
+  changeTlb : Item
+
+-- The registers that a sample is compared on.
+pub record View : Type 0 where
+  pub gpr : List Nat
+  pub rip : Nat
+  pub rflags : Nat
+  pub fsBase : Nat
+  pub gsBase : Nat
+  pub vec : List Nat
+  pub mxcsr : Nat
+
+pub view : Regs → View
+view r = record {
+  gpr = List.map (λ i. Bits.toNat (Table.get r.gpr (Gpr-ofNumber i))) (List.range 16);
+  rip = Bits.toNat r.rip;
+  rflags = Bits.toNat (Regs.rflags r);
+  fsBase = Bits.toNat r.fs.base;
+  gsBase = Bits.toNat r.gs.base;
+  vec = List.map (λ i. Bits.toNat (Table.get r.vec (Bits.ofNat 5 i))) (List.range 16);
+  mxcsr = Bits.toNat (Mxcsr.toBits r.mxcsr);
+}
+
+-- How the cycle ends.
+pub data End : Type 0 where
+  -- The instruction completes with these registers.
+  next : End
+  -- It faults, stops or is stuck, and the registers are those last saved.
+  exit : (x : Exit) → End
+  -- It asks what the test does not answer: the platform, the APIC or a guest's memory.
+  unanswered : End
+  -- It asks more than the test's 400 requests.
+  unfinished : End
+
+pub record Running : Type 0 where
+  pub ending : End
+  pub regs : View
+  -- The requests in order, each with its answer.
+  pub trace : List Item
+  -- The bytes at the addresses stored to, in the order of the stores.
+  pub written : List Nat
+
+-- Answers the requests of a tree from `m`, where every address is mapped to itself, but for the
+-- sample's unmapped page. `saved` are the registers that a fault restores. The trace and the
+-- addresses come latest first.
+pub drive :
+    (s : Sample) (fuel : Nat) → Contents → Regs → List Item → Loc → Prog Regs
+    → End × Regs × Contents × List Item × Loc
+drive s zero m saved t w _ = (End.unfinished, saved, m, t, w)
+drive s (suc _) m _ t w (Prog.ret r) = (End.next, r, m, t, w)
+drive s (suc _) m saved t w (Prog.exit x) = (End.exit x, saved, m, t, w)
+drive s (suc fuel) m saved t w (Prog.ask (Req.any bound) k) =
+    let a = s.number % (bound + 1) in
+    drive s fuel m saved (Item.any bound a ∷ t) w (k a)
+drive s (suc fuel) m saved t w (Prog.ask (Req.choice d) k) =
+    let a = Policy-pick (profile s.vendor d) s.wish in
+    drive s fuel m saved (Item.choice d a ∷ t) w (k a)
+drive s (suc fuel) m saved t w (Prog.ask (Req.translate la acc) k) =
+    let mapped = Bits.toNat la / pageBytes != s.unmapped in
+    drive s fuel m saved (Item.translate (Bits.toNat la) acc mapped ∷ t) w
+      (k
+        (if mapped
+        then Translation.ok (Bits.toNat la)
+        else Translation.pageFault PageFaultCause.notPresent))
+drive s (suc fuel) m saved t w (Prog.ask (Req.fetch loc) k) =
+    let bytes = List.map (Table.get m) loc in
+    drive s fuel m saved (Item.fetch loc (List.map Bits.toNat bytes) ∷ t) w (k (some bytes))
+drive s (suc fuel) m saved t w (Prog.ask (Req.load loc) k) =
+    let v = Contents-read m (8 * List.length loc) loc in
+    drive s fuel m saved (Item.load loc (Bits.toNat v) ∷ t) w (k v)
+drive s (suc fuel) m saved t w (Prog.ask (Req.store kind bytes) k) =
+    drive s fuel (Contents-write m bytes) saved
+      (Item.store kind (Bytes-loc bytes) (List.map (λ x. Bits.toNat x.1) bytes) ∷ t)
+      (List.reverse (Bytes-loc bytes) ++ w) (k tt)
+drive s (suc fuel) m saved t w (Prog.ask (Req.rmw who loc f) k) =
+    let old = Contents-read m (8 * List.length loc) loc in
+    drive s fuel (Contents-write m (Loc-place loc (f old))) saved
+      (Item.rmw who loc (Bits.toNat old) (Bits.toNat (f old)) ∷ t) (List.reverse loc ++ w) (k old)
+drive s (suc fuel) m saved t w (Prog.ask (Req.fence f) k) =
+    drive s fuel m saved (Item.fence f ∷ t) w (k tt)
+drive s (suc fuel) m saved t w (Prog.ask (Req.persist f) k) =
+    drive s fuel m (f saved) (Item.persist ∷ t) w (k tt)
+drive s (suc fuel) m saved t w (Prog.ask (Req.changeTlb _) k) =
+    drive s fuel m saved (Item.changeTlb ∷ t) w (k tt)
+drive s (suc _) m saved t w (Prog.ask _ _) = (End.unanswered, saved, m, t, w)
+
+-- One instruction cycle of `x86Isa` from the sample's state.
+pub running : Sample → Running
+running s =
+    let r = registers s in
+    let y = drive s 400 (memory s) r [] [] (x86Isa (cpu s.vendor) r EntryPoint.instruction) in
+    record {
+      ending = y.0;
+      regs = view y.1;
+      trace = List.reverse y.3;
+      written = List.map (λ a. Bits.toNat (Table.get y.2 a)) (List.reverse y.4);
+    }

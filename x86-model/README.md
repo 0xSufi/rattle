@@ -55,3 +55,5 @@ x86-examples/lean/run.sh          # 50 min  Run Lean on a proof about x86-model 
 ## Validation
 
 This formal model of x86 has been subjected to heavy red-teaming by Claude, as well as large amounts of fuzz testing on real hardware. That real systems behave as the model says is tested, not proved: `x86/docs/CLAIM.md` and `x86-user/docs/CLAIM.md` state the two claims and what they assume.
+
+That the Lean and the AnTT copy of the machine compute the same is tested on samples: `tests/models-agree/run.sh` decodes and runs 1121 instructions in both and compares the results (`tests/models-agree/README.md`).
