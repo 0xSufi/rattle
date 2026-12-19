@@ -62,6 +62,8 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 
 - To write Rattle programs, [build the compiler](rattle/README.md#building-from-source) and read [the guide](rattle/docs/GUIDE.md).
 - To learn AnTT, read [the primer](antt/docs/primer.md).
+- To start with a program and a first proof, follow [the tutorial](rattle/docs/TUTORIAL.md).
+- To build, test and release the toolchain, use the scripts in [`ci/`](ci/README.md), which the workflows in `.github/workflows` run.
 - To work with an AI model, give it [the two skills](skills). They follow the Agent Skills format, so you can copy them into your tool's folder of skills.
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
 
@@ -72,7 +74,7 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 - AnTT and Rattle both have known holes, and there may be more. Please do not use either for production use cases.
 - Bootstrapping the Rattle toolchain depends on AnTT, which is currently unverified, which then uses the Rust toolchain. Theorems about Rattle's compiler do not strictly carry over to the `rattle` executable since it statically links AnTT and musl.
 - Our proofs end at a model of x86 and Linux, whose match with the real ones is tested, not proved. It makes assumptions about its environment, and nothing checks them at run time. For example, it assumes the processor and kernel have no bugs, no debugger is attached, and nobody (including the program itself) writes to its memory through `/proc`. See [the threat model summary](rattle/docs/THREAT_MODEL.md#the-machine) and the full lists of assumptions for [Linux](x86-model/x86-user/docs/CLAIM.md) and [the processor](x86-model/x86/docs/CLAIM.md).
-- A check does not defend against hostile build files or forged caches. Do not share AnTT's or Bazel's cache with people or jobs that you do not trust.
+- A check does not defend against hostile build files or forged caches. Do not share AnTT's or Bazel's cache with people or jobs that you do not trust. `antt check` uses a cache only where `ANTT_CACHE_DIR` names one.
 - Rattle makes no guarantees for a program that's built without proofs.
 - The scripts under `tools` and `tests` folders are for trusted input only.
 
@@ -80,7 +82,7 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 
 - **Effects**: Contracts can say which system calls a function makes and whether it may panic or fail to terminate, but each statement has its own mechanism. Can we unify these with an effect system in the surface language?
 - **Contract legibility**: How can we make contracts legible to human readers that aren't familiar with AnTT? And how can we design the "pit of success" for adopting formal methods?
-- **Proving abort-freedom with stack and heap overflows**: Rattle's semantics model stack and heap overflows but currently don't provide a mechanism to rule them out. How should resource bounds look in contracts and get passed to the optimizing backend?
+- **Proving abort-freedom with stack and heap overflows**: Rattle's semantics model stack and heap overflows but currently don't provide a mechanism to rule them out. How should resource bounds look in contracts and get passed to the optimizing backend? [A prototype](rattle/docs/STACK_BOUNDS.md) proves one program's stack bound, for frame sizes that its theorem assumes; no verdict uses it yet.
 - **Proving liveness and constant time**: We can prove termination but can't show liveness or security properties around timing or side channels.
 - **Proving FFI**: Calls to C take their declared contract as an axiom, and no theorem covers the resulting executable. Is there a way we can easily compose theorems across languages?
 - **Rattle for kernel development**: Rattle is ideal for high assurance kernel development but needs a freestanding target, model of the hardware, and assembly stubs that don't conform to the calling convention.
