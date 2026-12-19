@@ -1,0 +1,9 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#[total]
+pub fn fare(price: u32, discount: u32) -> u32
+    ensures { result + discount ≡ price }
+{
+    if discount < price { price - discount } else { 0 }
+}

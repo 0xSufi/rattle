@@ -1,0 +1,28 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:rules.bzl", "rattle_library")
+
+# Its contract is false, so it doesn't build. `wrong_test` checks what its trial says.
+rattle_library(
+    name = "wrong",
+    tags = ["manual"],
+)
+
+exports_files(["expected.txt"])
+
+# The false contract is refused, with the error that the tutorial shows.
+sh_test(
+    name = "wrong_test",
+    size = "medium",
+    srcs = ["//docs:tutorial/trial.sh"],
+    args = [
+        "$(rootpath :wrong.dev)",
+        "$(rootpath expected.txt)",
+    ],
+    data = [
+        "expected.txt",
+        ":wrong.dev",
+    ],
+)

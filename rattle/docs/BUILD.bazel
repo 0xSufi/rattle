@@ -1,0 +1,29 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+_SHOWN = [
+    "//docs/tutorial/%s:%s_files" % (name, name)
+    for name in [
+        "fares",
+        "hello",
+        "readings",
+        "report",
+        "wrong",
+    ]
+] + [
+    "//docs/tutorial/report:expected.txt",
+    "//docs/tutorial/wrong:expected.txt",
+]
+
+# Each code block of the tutorial that links to a file is that file's text.
+sh_test(
+    name = "tutorial_test",
+    size = "small",
+    srcs = ["tutorial/blocks.sh"],
+    args = ["$(rootpath TUTORIAL.md)"] + ["$(rootpaths %s)" % it for it in _SHOWN],
+    data = ["TUTORIAL.md"] + _SHOWN,
+)
+
+exports_files(["tutorial/trial.sh"])
