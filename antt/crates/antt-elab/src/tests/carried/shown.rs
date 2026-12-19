@@ -2090,3 +2090,58 @@ fn a_step_hands_on_what_it_would_from_nothing() {
         assert!(warm.2 == cold.2, "{g} {low}");
     }
 }
+
+/// ROW C104 IS OPEN, AND THIS TEST HOLDS A FAULT, NOT A RULE. `Aa` is run again, and its lemma now rests on an axiom; the facade `Bb` is not. A text above that
+/// passes the lemma on should list the axiom, or the stale facade be refused, and neither happens; nor for a text that uses the lemma. Whoever mends this has to turn the last claim round.
+#[test]
+fn open_row_c104_a_text_above_a_stale_facade_lists_no_axiom() {
+    let lower = |lem: &str| -> Library {
+        let lem = format!("from Aa.Nat use N, z\n\naxiom pub ax : N\n\npub lem : N\nlem = {lem}\n");
+        vec![("Aa.Nat", AA_NAT.to_string()), ("Aa.Lem", lem)]
+    };
+    let room = Room::new("open-c104");
+    let run_aa = |lem: &str| {
+        let aa = lower(lem);
+        step(
+            &room,
+            "Aa",
+            &["Aa.Nat", "Aa.Lem"],
+            vec![("Aa", aa.clone())],
+            &[],
+        );
+        aa
+    };
+    let b = vec![(
+        "Bb.Top",
+        "pub from Aa.Lem use lem\npub from Aa.Nat use N\n".to_string(),
+    )];
+    let run_bb = |aa| {
+        let handed = vec![("Aa", aa), ("Bb", b.clone())];
+        step(&room, "Bb", &["Bb.Top"], handed, &["Aa"])
+    };
+    let above = |text: &str| {
+        let c = vec![("Cc.Top", text.to_string())];
+        let handed = vec![("Aa", Library::new()), ("Bb", b.clone()), ("Cc", c)];
+        rested_on(
+            &step(&room, "Cc", &["Cc.Top"], handed, &["Aa", "Bb"]),
+            "Cc.Top",
+        )
+    };
+    let passes_on = "pub from Bb.Top use lem\n";
+    let uses = "from Bb.Top use N, lem\n\npub w : N\nw = lem\n";
+    // (each in an empty folder, so nothing is taken from the step's own earlier file)
+    let both = || {
+        [passes_on, uses].map(|text| {
+            let _ = std::fs::remove_dir_all(room.0.join("Cc"));
+            above(text)
+        })
+    };
+    run_bb(run_aa("z"));
+    assert_eq!(both(), [[""; 0]; 2], "no axiom yet");
+    let aa = run_aa("ax");
+    let stale = both();
+    run_bb(aa);
+    assert_eq!(both(), [["Aa.Lem.ax"]; 2], "with the facade run again");
+    // THE FAULT
+    assert_eq!(stale, [[""; 0]; 2]);
+}
