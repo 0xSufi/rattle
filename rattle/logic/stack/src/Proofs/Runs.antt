@@ -1,0 +1,277 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A program that fits in its stack never runs out of it, on a run that keeps room.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleDenotation.Operations use
+    Invocation, abort, atomic, await_reply, end_of_scope, fence, find_thread_local, for_frame,
+    for_scope, for_tables, on_memory, on_world, plain, remap_pages, reserve, spawn, system_call,
+    wait, wake
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.MemoryOp use
+    MemoryOp, allocate_stack, expose, find_exposed, find_static, free_stack, free_thread_local,
+    load, map_pages, store, unmap_pages
+from RattleLanguage.Options use bind, only_if
+from RattleLanguage.Syntax use
+    AbortKind, heap_overflow, stack_overflow, table_overflow, type_overflow, user_abort
+from RattleLanguage.Value use Pointer, Value
+from RattleMachine.Fairness use Run
+from RattleMachine.Machine use
+    Outcome, State, Step, aborted, calls_platform, cleans_up, ending, exhausts, halted, halts,
+    misuses_platform, moves, pauses, performs, running, runs_out, schedules, spawn_fails, spawns,
+    start, stopped, violates, wakes_up
+from RattleMachine.Thread use
+    Caller, Thread, ThreadStep, at_node, calls, chooses, new_thread, reserves, returns
+from RattleMachine.World use World
+from RattleMemory.Memory use Block, Memory, ThreadId, pages, stack, static, thread_local
+from RattleMemory.Result use Result, done, impossible, undefined
+from RattleMemory.ThreadLocals use cleanup
+from RattleStack.Fits use Fits, FitsNode, IsCounted, TakesAtMost
+from RattleStack.Ledger use
+    IfAtFrame, KeepsRoom, Ledger, Ledgers, Sizes, StepKeepsRoom, ledger_after, ledgers_after,
+    ledgers_at, size_of, total
+from RattleStack.Proofs.Rules use returning, weaker
+from RattleTrees.Node use choose, fault, op, ret
+from RattleTrees.Tree use pure, root
+from native.Bool use eqb
+from native.List use get_elem?, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- It didn't run out of anything. A panic may still end it, and so may undefined behavior, which a
+-- verdict rules out.
+abbrev pub HasNotRunOut : Outcome → Type 0
+HasNotRunOut (aborted kind) = kind ≡ user_abort
+HasNotRunOut _ = Unit
+
+abbrev IfAny : {A : Type 0} → (A → Type 0) → Option A → Type 0
+IfAny P none = Unit
+IfAny P (some a) = P a
+
+mod _ (program : Program) (sizes : Sizes) (stack_bytes : ℕ) where
+  -- Each function that waits for a call still fits once that returns.
+  abbrev CallersFit : List Caller → Ledger → Type 0
+  CallersFit [] own = own ≡ []
+  CallersFit (_ ∷ _) [] = ⊥
+  CallersFit (next ∷ callers) (_ ∷ own) =
+      ((steps : ℕ) (value : Value)
+        → Fits program sizes steps {A = Value} (λ _. Unit) (stack_bytes - total own) (next value))
+      × CallersFit callers own
+
+  abbrev ThreadFits : Thread → Ledger → Type 0
+  ThreadFits (at_node here callers) own =
+      (total own ≤ stack_bytes)
+      × ((steps : ℕ)
+          → FitsNode program sizes (λ B. Fits program sizes steps {A = B}) {A = Value} (λ _. Unit)
+              (stack_bytes - total own) here)
+      × CallersFit callers own
+
+  abbrev pub StateFits : State → Ledgers → Type 0
+  StateFits (running threads _) ledgers =
+      (thread : Thread) × (threads ≡ [ thread ]) × ThreadFits thread (ledgers 0)
+  StateFits (halted outcome _) _ = HasNotRunOut outcome
+
+  thread_moves : {before after : Thread} (step : ThreadStep program before after) (own : Ledger)
+      → ThreadFits before own
+      → ThreadFits after (ledger_after sizes step own)
+  thread_moves (chooses _ _ _ choice) own fits =
+      (fits.0, λ steps. fits.1 (suc steps) choice, fits.2)
+  thread_moves (reserves _ _ _) own fits = (fits.0, λ steps. (fits.1 (suc steps)).1 tt, fits.2)
+  thread_moves (calls invocation next callers) own fits =
+      let fitting = (fits.1 0).0 in
+      let left : stack_bytes - total own - size_of sizes invocation
+          ≡ stack_bytes - (size_of sizes invocation + total own) =
+        omega in
+      (omega (fits.0, fitting),
+        λ steps.
+          subst
+            (λ room.
+              FitsNode program sizes (λ B. Fits program sizes steps {A = B}) {A = Value} (λ _. Unit)
+                room (root (enter program invocation)))
+            left ((fits.1 (suc steps)).1),
+        (λ steps value. (fits.1 steps).2 value, fits.2))
+  thread_moves (returns _ _ _) [] fits = absurd fits.2
+  thread_moves (returns value _ _) (_ ∷ own) fits =
+      (omega fits.0, λ steps. fits.2.0 (suc steps) value, fits.2.1)
+
+  nothing : {A Goal : Type 0} {a : A} → none ≡ some a → Goal
+  nothing same = absurd (cc only same)
+
+  found_first : (threads : List Thread) (me : ThreadId) (own thread : Thread)
+      → threads ≡ [ own ]
+      → get_elem? threads me ≡ some thread
+      → (me ≡ 0) × (own ≡ thread)
+  found_first threads zero own thread alone found =
+      (refl, cc only (sym (ap (λ it. get_elem? it 0) alone) ∙ found))
+  found_first threads (suc me) own thread alone found =
+      nothing (sym (ap (λ it. get_elem? it (suc me)) alone) ∙ found)
+
+  -- The only thread is the one that moves.
+  only_one : (threads : List Thread) (world : World) (thread : Thread) (ledgers : Ledgers)
+      → get_elem? threads 0 ≡ some thread
+      → StateFits (running threads world) ledgers
+      → (threads ≡ [ thread ]) × ThreadFits thread (ledgers 0)
+  only_one threads _ thread ledgers found fits =
+      let same = (found_first threads 0 fits.0 thread fits.1 found).1 in
+      (fits.1 ∙ ap (λ it. [ it ]) same, subst (λ it. ThreadFits it (ledgers 0)) same fits.2)
+
+  replaced :
+      (threads : List Thread) (old new : Thread) → threads ≡ [ old ] → set threads 0 new ≡ [ new ]
+  replaced _ _ new alone = ap (λ it. set it 0 new) alone
+
+  ends_well : (thread : Thread) (own : Ledger)
+      → ThreadFits thread own
+      → IfAny HasNotRunOut (ending 0 thread)
+  ends_well (at_node (ret _) []) _ _ = tt
+  ends_well (at_node (ret _) (_ ∷ _)) _ _ = tt
+  ends_well (at_node fault _) _ _ = tt
+  ends_well (at_node (choose _ _) _) _ _ = tt
+  ends_well (at_node (op (inr _) _) _) _ _ = tt
+  ends_well (at_node (op (inl (abort user_abort)) _) _) _ _ = refl
+  ends_well (at_node (op (inl (abort stack_overflow)) _) _) _ fits = absurd (fits.1 0).0
+  ends_well (at_node (op (inl (abort heap_overflow)) _) _) _ fits = absurd (fits.1 0).0
+  ends_well (at_node (op (inl (abort type_overflow)) _) _) _ fits = absurd (fits.1 0).0
+  ends_well (at_node (op (inl (abort table_overflow)) _) _) _ fits = absurd (fits.1 0).0
+  ends_well (at_node (op (inl (on_world _)) _) _) _ _ = tt
+  ends_well (at_node (op (inl (reserve _)) _) _) _ _ = tt
+  ends_well (at_node (op (inl (spawn _ _)) _) _) _ _ = tt
+  ends_well (at_node (op (inl (system_call _ _)) _) _) _ _ = tt
+
+  -- A frame that fits gives the run no leave to fail, and nothing else here can.
+  has_room : (thread : Thread) (own : Ledger) {kind : AbortKind}
+      → ThreadFits thread own
+      → IfAtFrame (stack_bytes < total own) thread
+      → runs_out thread ≡ some kind
+      → ⊥
+  has_room (at_node (ret _) _) _ _ _ out = nothing out
+  has_room (at_node fault _) _ _ _ out = nothing out
+  has_room (at_node (choose _ _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inr _) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (abort _)) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (reserve for_frame)) _) _) _ fits full _ = omega (fits.0, full)
+  has_room (at_node (op (inl (reserve for_tables)) _) _) _ fits _ _ = (fits.1 0).0
+  has_room (at_node (op (inl (reserve (for_scope _))) _) _) _ fits _ _ = (fits.1 0).0
+  has_room (at_node (op (inl (reserve end_of_scope)) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (spawn _ _)) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (system_call _ _)) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (find_thread_local _ _ _))) _) _) _ fits _ _ = (fits.1 0).0
+  has_room (at_node (op (inl (on_world (remap_pages _ _ _))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (atomic _ _ _ _))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world fence)) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (wait _ _ _))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (wake _ _))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (await_reply _))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (load _ _ _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (store _ _ _ _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (free_stack _ _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (free_thread_local _ _)))) _) _) _ _ _ out =
+      nothing out
+  has_room (at_node (op (inl (on_world (plain (map_pages _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (unmap_pages _ _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (expose _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (find_exposed _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (find_static _)))) _) _) _ _ _ out = nothing out
+  has_room (at_node (op (inl (on_world (plain (allocate_stack _ _)))) _) _) _ fits _ _ =
+      (fits.1 0).0
+
+  -- What frees a thread local takes no stack.
+  cleans : (me : ThreadId) (id : ℕ) (found : Option Block) (o : MemoryOp)
+      → bind found (cleanup me id) ≡ some o
+      → IsCounted (on_memory o)
+  cleans me id none o same = nothing same
+  cleans me id (some record { kind = stack; .. }) o same = nothing same
+  cleans me id (some record { kind = pages; .. }) o same = nothing same
+  cleans me id (some record { kind = static _; .. }) o same = nothing same
+  cleans me id (some record { kind = thread_local _ owner; live = live; .. }) o same =
+      freeing (eqb owner me && live) _ _ same
+    where
+      freeing : (b : Bool) (pointer : Pointer) (size : ℕ)
+          → only_if b (free_thread_local pointer size) ≡ some o
+          → IsCounted (on_memory o)
+      freeing true pointer size it = subst (IfAny λ found. IsCounted (on_memory found)) it tt
+      freeing false _ _ it = nothing it
+
+  steps_fit : {before after : State} (step : Step program before after) (ledgers : Ledgers)
+      → StepKeepsRoom stack_bytes step ledgers
+      → StateFits before ledgers
+      → StateFits after (ledgers_after sizes step ledgers)
+  steps_fit (pauses _) _ _ fits = fits
+  steps_fit (wakes_up _ _ _ _) _ _ fits = fits
+  steps_fit (schedules threads world (suc me) thread found _ _) _ _ fits =
+      let never : suc me ≡ 0 = (found_first threads (suc me) fits.0 thread fits.1 found).0 in
+      absurd (omega never)
+  steps_fit (schedules threads world zero thread found _ (moves {after = after} step)) ledgers _
+        fits =
+      let it = only_one threads world thread ledgers found fits in
+      (after, replaced threads thread after it.0, thread_moves step (ledgers 0) it.1)
+  steps_fit (schedules threads world zero thread found _ (halts _ outcome ended)) ledgers _ fits =
+      let it = only_one threads world thread ledgers found fits in
+      subst (IfAny HasNotRunOut) ended (ends_well thread (ledgers 0) it.1)
+  steps_fit (schedules threads world zero _ found _ (performs request next callers _ answer _ _))
+        ledgers _ fits =
+      let it = only_one threads world _ ledgers found fits in
+      (at_node (root (next answer)) callers, replaced threads _ _ it.0, (it.1.0,
+        λ steps. (it.1.1 (suc steps)).1 answer, it.1.2))
+  steps_fit (schedules _ _ zero _ _ _ (violates _ _ _ _ _)) _ _ _ = tt
+  steps_fit (schedules _ _ zero _ _ _ (misuses_platform _ _ _ _ _ _)) _ _ _ = tt
+  steps_fit (schedules threads world zero _ found _ (calls_platform _ _ next callers _ it after _))
+        ledgers _ fits =
+      let own = only_one threads world _ ledgers found fits in
+      let waiting = at_node (op (inl (on_world (await_reply it))) next) callers in
+      elim it.row.exits
+        as (λ exits.
+          StateFits
+            (cond exits (halted stopped after.trace) (running (set threads 0 waiting) after))
+            ledgers) [
+              | true ↦ tt
+              | false ↦ (waiting, replaced threads _ _ own.0, (own.1.0,
+                  λ steps. (tt, (own.1.1 steps).1), own.1.2))
+            ]
+  steps_fit (schedules threads world zero thread found _ (exhausts _ out)) ledgers keeps fits =
+      let it = only_one threads world thread ledgers found fits in
+      absurd (has_room thread (ledgers 0) it.1 keeps out)
+  steps_fit (schedules threads world zero _ found _ (cleans_up value id o freed)) ledgers _ fits =
+      let it = only_one threads world _ ledgers found fits in
+      (at_node (op (inl (on_memory o)) λ _. pure value) [], replaced threads _ _ it.0, (it.1.0,
+        λ steps. (cleans 0 id (get_elem? world.memory id) o freed,
+          λ _. returning {program = program} steps value tt),
+        it.1.2))
+  steps_fit (schedules threads world zero _ found _ (spawns _ _ _)) ledgers _ fits =
+      absurd ((only_one threads world _ ledgers found fits).1.1 0).0
+  steps_fit (schedules threads world zero _ found _ (spawn_fails _ _ _)) ledgers _ fits =
+      absurd ((only_one threads world _ ledgers found fits).1.1 0).0
+
+  -- `main` is about to be called, and its bound is what the stack has.
+  mod _ (main : Invocation) (takes : TakesAtMost program sizes stack_bytes main) where
+    starts_fitting : (memory : Result Memory) (first : State)
+        → start main memory ≡ some first
+        → StateFits first λ _. []
+    starts_fitting (done memory) first same =
+        subst (IfAny λ it. StateFits it λ _. []) same (new_thread main, refl, (omega,
+          λ steps. (omega takes.own,
+            weaker {program = program} steps (enter program main) (λ _ known. known) omega
+              (takes.rest steps),
+            λ value. returning {program = program} steps value tt),
+          refl))
+    starts_fitting undefined first same = subst (IfAny λ it. StateFits it λ _. []) same tt
+    starts_fitting impossible _ same = nothing same
+
+    -- The statics may be more than the program's own, as a launched program's are.
+    mod _ (run : Run program) (memory : Result Memory)
+        (starts : start main memory ≡ some (run.state 0))
+        (keeps : KeepsRoom sizes stack_bytes run) where
+      always_fits : (time : ℕ) → StateFits (run.state time) (ledgers_at sizes run time)
+      always_fits zero = starts_fitting memory (run.state 0) starts
+      always_fits (suc time) =
+          steps_fit (run.step time) (ledgers_at sizes run time) (keeps time) (always_fits time)
+
+      -- Nothing but a panic aborts it.
+      pub never_runs_out : (time : ℕ) (outcome : Outcome) (trace : _)
+          → run.state time ≡ halted outcome trace
+          → HasNotRunOut outcome
+      never_runs_out time outcome trace ended =
+          subst (λ it. StateFits it (ledgers_at sizes run time)) ended (always_fits time)

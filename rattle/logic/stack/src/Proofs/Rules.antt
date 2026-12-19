@@ -1,0 +1,202 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How to show that a tree fits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from RattleDenotation.Operations use Builtin, BuiltinAnswer, Call, Invocation, Op
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.Value use Value
+from RattleStack.Fits use Fits, FitsNode, IsCounted, TakesAtMost
+from RattleStack.Ledger use Sizes, size_of
+from RattleTrees.Node use Node, choose, fault, graft, op, ret, ◌⊕◌
+from RattleTrees.Proofs.Tree use again, iterate_unfold, root-bind, root-node
+from RattleTrees.Tree use Tree, iterate, node, pure, root, trigger, ◌>>=◌
+from std.Logic use inl, inr, ⊎_elim, ◌⊎◌
+from std.Path use subst, sym
+
+mod _ {program : Program} {sizes : Sizes} where
+  abbrev Fit : (steps : ℕ) {A : Type 0} (Post : A → Type 0) (room : ℕ) → Tree (Op ⊕ Call) A → Type 0
+  Fit = Fits program sizes
+
+  abbrev FitNode : (steps : ℕ) {A : Type 0} (Post : A → Type 0) (room : ℕ)
+      → Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A)
+      → Type 0
+  FitNode steps = FitsNode program sizes λ B. Fits program sizes steps {A = B}
+
+  pub at_node :
+      (steps : ℕ) {A : Type 0} {Post : A → Type 0} {room : ℕ}
+      (n : Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A))
+      → FitNode steps Post room n
+      → Fit (suc steps) Post room (node n)
+  at_node steps {A} {Post} {room} n fits = subst (FitNode steps Post room) (sym (root-node n)) fits
+
+  -- What fits with some `P` and `room` fits with a weaker one and more room.
+  abbrev Weakens : (steps : ℕ) → Type 1
+  Weakens steps =
+      (A : Type 0) (P Q : A → Type 0) (room more : ℕ) (t : Tree (Op ⊕ Call) A)
+      → ((a : A) → P a → Q a)
+      → room ≤ more
+      → Fit steps P room t
+      → Fit steps Q more t
+
+  weaker_node : (steps : ℕ)
+      → Weakens steps
+      → {A : Type 0} {P Q : A → Type 0} {room more : ℕ}
+        (n : Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A))
+      → ((a : A) → P a → Q a)
+      → room ≤ more
+      → FitNode steps P room n
+      → FitNode steps Q more n
+  weaker_node _ _ (ret a) implies _ fits = implies a fits
+  weaker_node _ _ fault _ _ _ = tt
+  weaker_node _ later (choose _ next) implies larger fits =
+      λ choice. later _ _ _ _ _ (next choice) implies larger (fits choice)
+  weaker_node _ later (op (inl _) next) implies larger fits =
+      (fits.0, λ answer. later _ _ _ _ _ (next answer) implies larger (fits.1 answer))
+  weaker_node _ later {room} {more} (op (inr invocation) next) implies larger fits =
+      let own : size_of sizes invocation ≤ room = fits.0 in
+      (omega (own, larger),
+        later Value _ _ _ _ (enter program invocation) (λ _ known. known) (omega (own, larger))
+          fits.1,
+        λ value. later _ _ _ _ _ (next value) implies larger (fits.2 value))
+
+  weakens : (steps : ℕ) → Weakens steps
+  weakens zero _ _ _ _ _ _ _ _ _ = tt
+  weakens (suc steps) _ _ _ _ _ t implies larger fits =
+      weaker_node steps (weakens steps) (root t) implies larger fits
+
+  pub weaker : (steps : ℕ) {A : Type 0} {P Q : A → Type 0} {room more : ℕ} (t : Tree (Op ⊕ Call) A)
+      → ((a : A) → P a → Q a)
+      → room ≤ more
+      → Fit steps P room t
+      → Fit steps Q more t
+  weaker steps t = weakens steps _ _ _ _ _ t
+
+  abbrev Shortens : (steps : ℕ) → Type 1
+  Shortens steps =
+      (A : Type 0) (Post : A → Type 0) (room : ℕ) (t : Tree (Op ⊕ Call) A)
+      → Fit (suc steps) Post room t
+      → Fit steps Post room t
+
+  shorter_node : (steps : ℕ)
+      → Shortens steps
+      → {A : Type 0} {Post : A → Type 0} {room : ℕ} (n : Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A))
+      → FitNode (suc steps) Post room n
+      → FitNode steps Post room n
+  shorter_node _ _ (ret _) fits = fits
+  shorter_node _ _ fault _ = tt
+  shorter_node _ later (choose _ next) fits = λ choice. later _ _ _ (next choice) (fits choice)
+  shorter_node _ later (op (inl _) next) fits =
+      (fits.0, λ answer. later _ _ _ (next answer) (fits.1 answer))
+  shorter_node _ later (op (inr invocation) next) fits = (fits.0,
+      later Value _ _ (enter program invocation) fits.1,
+      λ value. later _ _ _ (next value) (fits.2 value))
+
+  shortens : (steps : ℕ) → Shortens steps
+  shortens zero _ _ _ _ _ = tt
+  shortens (suc steps) _ _ _ t fits = shorter_node steps (shortens steps) (root t) fits
+
+  pub earlier : (steps : ℕ) {A : Type 0} {Post : A → Type 0} {room : ℕ} (t : Tree (Op ⊕ Call) A)
+      → Fit (suc steps) Post room t
+      → Fit steps Post room t
+  earlier steps t = shortens steps _ _ _ t
+
+  mod _ {A B : Type 0} {P : A → Type 0} {Q : B → Type 0} {room : ℕ}
+      (next : A → Tree (Op ⊕ Call) B) where
+    abbrev Chains : (steps : ℕ) → Type 0
+    Chains steps =
+        (t : Tree (Op ⊕ Call) A)
+        → Fit steps P room t
+        → ((a : A) → P a → Fit steps Q room (next a))
+        → Fit steps Q room (t >>= next)
+
+    chain_node : (steps : ℕ)
+        → Chains steps
+        → (n : Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A)) → FitNode steps P room n
+        → ((a : A) → P a → Fit (suc steps) Q room (next a))
+        → FitNode steps Q room (graft (λ a. root (next a)) (λ u. u >>= next) n)
+    chain_node _ _ (ret a) first rest = rest a first
+    chain_node _ _ fault _ _ = tt
+    chain_node steps later (choose _ children) first rest = λ choice.
+        later (children choice) (first choice) λ a known. earlier steps (next a) (rest a known)
+    chain_node steps later (op (inl _) children) first rest = (first.0,
+        λ answer.
+          later (children answer) (first.1 answer) λ a known. earlier steps (next a) (rest a known))
+    chain_node steps later (op (inr _) children) first rest = (first.0, first.1,
+        λ value.
+          later (children value) (first.2 value) λ a known. earlier steps (next a) (rest a known))
+
+    chains : (steps : ℕ) → Chains steps
+    chains zero _ _ _ = tt
+    chains (suc steps) t first rest =
+        subst (FitNode steps Q room) (sym (root-bind t next))
+          (chain_node steps (chains steps) (root t) first rest)
+
+  -- What comes later shares the room of what came before.
+  pub in_turn :
+      (steps : ℕ) {A B : Type 0} {P : A → Type 0} {Q : B → Type 0} {room : ℕ}
+      (t : Tree (Op ⊕ Call) A) (next : A → Tree (Op ⊕ Call) B)
+      → Fit steps P room t
+      → ((a : A) → P a → Fit steps Q room (next a))
+      → Fit steps Q room (t >>= next)
+  in_turn steps t next = chains next steps t
+
+  pub returning : (steps : ℕ) {A : Type 0} {Post : A → Type 0} {room : ℕ} (a : A)
+      → Post a
+      → Fit steps Post room (pure a)
+  returning zero _ _ = tt
+  returning (suc steps) a known = at_node steps (ret a) known
+
+  pub faulting :
+      (steps : ℕ) {A : Type 0} {Post : A → Type 0} {room : ℕ} → Fit steps Post room (node fault)
+  faulting zero = tt
+  faulting (suc steps) = at_node steps fault tt
+
+  -- Each turn of a loop gives back all that it took, so the invariant is only about values.
+  pub looping :
+      {A B : Type 0} (Holds : A → Type 0) {Post : B → Type 0} {room : ℕ}
+      (body : A → Tree (Op ⊕ Call) (A ⊎ B))
+      → ((steps : ℕ) (a : A) → Holds a → Fit steps (⊎_elim Holds Post) room (body a))
+      → (steps : ℕ) (a : A) → Holds a
+      → Fit steps Post room (iterate body a)
+  looping _ _ _ zero _ _ = tt
+  looping Holds {Post} {room} body turn (suc steps) a holds =
+      subst (Fit (suc steps) Post room) (sym (iterate_unfold body a)) (
+        in_turn (suc steps) (body a) (again body) (turn (suc steps) a holds) (elim [
+          | inl later ↦ λ still.
+              at_node steps (choose _ λ _. iterate body later)
+                λ _. looping Holds body turn steps later still
+          | inr b ↦ λ done. returning (suc steps) b done
+        ]))
+
+  pub performing :
+      (steps : ℕ) {A : Type 0} {Post : A → Type 0} {room : ℕ} (o : Builtin)
+      (next : BuiltinAnswer o → Tree (Op ⊕ Call) A)
+      → IsCounted o
+      → ((answer : BuiltinAnswer o) → Fit steps Post room (next answer))
+      → Fit steps Post room (node (op (inl o) next))
+  performing zero _ _ _ _ = tt
+  performing (suc steps) o next counted rest =
+      at_node steps (op (inl o) next) (counted, λ answer. earlier steps (next answer) (rest answer))
+
+  -- A caller needs only the callee's bound, and gets any value back.
+  pub calling : (steps : ℕ) {bytes room : ℕ} (invocation : Invocation)
+      → TakesAtMost program sizes bytes invocation
+      → bytes ≤ room
+      → Fit steps {A = Value} (λ _. Unit) room (trigger (inr invocation))
+  calling zero _ _ _ = tt
+  calling (suc steps) {bytes} {room} invocation takes enough =
+      at_node steps (op (inr invocation) pure) (omega (takes.own, enough),
+        weaker steps _ (λ _ known. known) (omega (takes.own, enough)) (takes.rest steps),
+        λ value. returning steps value tt)
+
+  -- A larger bound holds too.
+  pub widening : {bytes more : ℕ} (invocation : Invocation)
+      → bytes ≤ more
+      → TakesAtMost program sizes bytes invocation
+      → TakesAtMost program sizes more invocation
+  widening {bytes} {more} invocation larger takes = record {
+    own = omega (takes.own, larger);
+    rest = λ steps. weaker steps _ (λ _ known. known) (omega larger) (takes.rest steps);
+  }

@@ -1,0 +1,84 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each thread has on its stack, given a size for each function's frame.
+--
+-- The machine keeps no such list. It follows from the steps that a run has taken.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleDenotation.Operations use Invocation, call, for_frame, reserve
+from RattleDenotation.Program use Program
+from RattleLanguage.Syntax use FunctionId
+from RattleMachine.Fairness use Run
+from RattleMachine.Machine use State, Step, exhausts, moves, schedules
+from RattleMachine.Thread use Thread, ThreadStep, at_node, calls, returns
+from RattleMemory.Memory use ThreadId
+from RattleTrees.Node use op
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl
+
+-- The bytes that a call of each function takes, with its return address. All its instances share
+-- one size.
+abbrev pub Sizes : Type 0
+Sizes = FunctionId → ℕ
+
+abbrev pub size_of : Sizes → Invocation → ℕ
+size_of sizes (call callee _ _) = sizes callee.id
+
+-- The sizes of the frames on one thread's stack, with the innermost first.
+abbrev pub Ledger : Type 0
+Ledger = List ℕ
+
+abbrev pub total : Ledger → ℕ
+total [] = 0
+total (first ∷ rest) = first + total rest
+
+abbrev pub without_first : Ledger → Ledger
+without_first [] = []
+without_first (_ ∷ rest) = rest
+
+abbrev pub Ledgers : Type 0
+Ledgers = ThreadId → Ledger
+
+abbrev pub with_ledger : ThreadId → Ledger → Ledgers → Ledgers
+with_ledger me own ledgers id = cond (eqb id me) own (ledgers id)
+
+mod _ {program : Program} (sizes : Sizes) where
+  -- A call adds the callee's frame, and a return removes the last.
+  abbrev pub ledger_after :
+      {before after : Thread} → ThreadStep program before after → Ledger → Ledger
+  ledger_after (calls invocation _ _) own = size_of sizes invocation ∷ own
+  ledger_after (returns _ _ _) own = without_first own
+  ledger_after _ own = own
+
+  abbrev pub ledgers_after : {before after : State} → Step program before after → Ledgers → Ledgers
+  ledgers_after (schedules _ _ me _ _ _ (moves step)) ledgers =
+      with_ledger me (ledger_after step (ledgers me)) ledgers
+  ledgers_after _ ledgers = ledgers
+
+  -- A thread has nothing on its stack until it makes its first call.
+  abbrev pub ledgers_at : Run program → (time : ℕ) → Ledgers
+  ledgers_at run zero = λ _. []
+  ledgers_at run (suc time) = ledgers_after (run.step time) (ledgers_at run time)
+
+-- Says nothing of a thread that isn't about to reserve a frame.
+abbrev pub IfAtFrame : Type 0 → Thread → Type 0
+IfAtFrame Claim (at_node (op (inl (reserve for_frame)) _) _) = Claim
+IfAtFrame _ _ = Unit
+
+-- This step reports no lack of room for a frame unless the frames are larger than the stack.
+abbrev pub StepKeepsRoom : {program : Program} {before after : State} (stack_bytes : ℕ)
+    → Step program before after
+    → Ledgers
+    → Type 0
+StepKeepsRoom stack_bytes (schedules _ _ me thread _ _ (exhausts _ _)) ledgers =
+    IfAtFrame (stack_bytes < total (ledgers me)) thread
+StepKeepsRoom _ _ _ = Unit
+
+-- What a backend would have to promise of the run that explains its executable. The theorem that
+-- it has today allows `exhausts` at any frame.
+abbrev pub KeepsRoom : {program : Program} → Sizes → (stack_bytes : ℕ) → Run program → Type 0
+KeepsRoom sizes stack_bytes run =
+    (time : ℕ) → StepKeepsRoom stack_bytes (run.step time) (ledgers_at sizes run time)

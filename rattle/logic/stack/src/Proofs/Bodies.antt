@@ -1,0 +1,464 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How the statements of a function fit in its room, for code on numbers with loops and calls.
+--
+-- Each rule says what has to hold of the flow that leaves a statement.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from RattleDenotation.Context use Action, Context, as_bool, concrete, has_type, have_types
+from RattleDenotation.Denotation use
+    Flow, aborting, after_block, after_iteration, and_then, can_start, check_result, context_of,
+    exiting, finish_with, goes_on, normally, or_fault, reserving, returned_value, returning,
+    run_action, run_body, run_function, run_statement
+from RattleDenotation.Expressions use Locals, cast_by, evaluate, gives_in, holds_of, read, update
+from RattleDenotation.Operations use Call, Op, call, for_frame, for_tables, reserve
+from RattleDenotation.Program use Program, tree_for
+from RattleDenotation.Tables use builds_tables, late_method
+from RattleLanguage.Operators use binary_mode, binary_value, cast_value
+from RattleLanguage.Options use all, bind, is_some, only_if, traverse
+from RattleLanguage.Syntax use
+    BinaryOp, Body, Function, FunctionId, Local, Operand, Rvalue, Statement, Ty, assign, binary,
+    block, call, cast, exit, function, local_types, loop, operand, return, skip, strict,
+    type_overflow, ◌⨾◌
+from RattleLanguage.Types use Concrete, same_type
+from RattleLanguage.Value use Value
+from RattleStack.Fits use Fits, TakesAtMost
+from RattleStack.Ledger use Sizes
+from RattleStack.Proofs.Rules use
+    calling, faulting, in_turn, looping, performing, returning as gives_back
+from RattleTrees.Node use choose, fault, op, ret, ◌⊕◌
+from RattleTrees.Tree use Tree, ◌>>=◌
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use ⊎_elim
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+nothing : {A Goal : Type 0} {a : A} → none ≡ some a → Goal
+nothing same = absurd (cc only same)
+
+-- What passed a test is what was tested.
+pub kept : {A : Type 0} {a b : A} (test : Bool) → only_if test a ≡ some b → a ≡ b
+kept true same = cc only same
+kept false same = nothing same
+
+-- The expression gives nothing but values that meet `P`, and does nothing else.
+abbrev pub Gives : (Value → Type 0) → Option Action → Type 0
+Gives P none = Unit
+Gives P (some (ret value)) = P value
+Gives P (some _) = ⊥
+
+pub gives_after : {A : Type 0} {P : Value → Type 0} (found : Option A) (next : A → Option Action)
+    → ((a : A) → found ≡ some a → Gives P (next a))
+    → Gives P (bind found next)
+gives_after none _ _ = tt
+gives_after (some a) _ each = each a refl
+
+gives_weaker : {P Q : Value → Type 0} (action : Option Action)
+    → ((value : Value) → P value → Q value)
+    → Gives P action
+    → Gives Q action
+gives_weaker none _ _ = tt
+gives_weaker (some (ret value)) weaker holds = weaker value holds
+gives_weaker (some fault) _ never = absurd never
+gives_weaker (some (choose _ _)) _ never = absurd never
+gives_weaker (some (op _ _)) _ never = absurd never
+
+-- Expressions that only compute.
+pub data IsPlain : Rvalue → Type 0 where
+  plain_operand : {source : Operand} → IsPlain (operand source)
+  plain_binary : {operator : BinaryOp} {ty : Ty} {left right : Operand}
+      → binary_mode operator ≡ strict
+      → IsPlain (binary operator ty left right)
+  plain_cast : {from_type to_type : Ty} {source : Operand} → IsPlain (cast from_type to_type source)
+
+mod _ (context : Context) (locals : Locals) where
+  -- The value comes from its operands.
+  abbrev pub IsResult : BinaryOp → (left right : Operand) → Value → Type 0
+  IsResult operator left right value =
+      (a b : Value) × (read context locals left ≡ some a)
+      × (read context locals right ≡ some b)
+      × (binary_value operator a b ≡ some value)
+
+  typed : {a : Value} (ty : Ty) (found : Option Value)
+      → bind found (λ value. only_if (has_type context value ty) value) ≡ some a
+      → found ≡ some a
+  typed ty (some value) same = ap some (kept (has_type context value ty) same)
+  typed _ none same = nothing same
+
+  pub binary_gives : (operator : BinaryOp) (ty : Ty) (left right : Operand)
+      → binary_mode operator ≡ strict
+      → Gives
+          (IsResult operator left right)
+          (evaluate context locals (binary operator ty left right))
+  binary_gives operator ty left right is_strict = gives_after _ _ λ a first.
+      gives_after _ _ λ b second. gives_after _ _ λ value result.
+        let known : IsResult operator left right value =
+          (a, b, typed ty (read context locals left) first, second, result) in
+        subst⁻¹ (λ mode. Gives (IsResult operator left right) (gives_in mode value)) is_strict known
+
+  pub gives_any :
+      (rvalue : Rvalue) → IsPlain rvalue → Gives (λ _. Unit) (evaluate context locals rvalue)
+  gives_any _ (plain_operand {source}) = gives_after (read context locals source) _ λ _ _. tt
+  gives_any _ (plain_binary {operator} {ty} {left} {right} is_strict) =
+      gives_weaker (evaluate context locals (binary operator ty left right)) (λ _ _. tt)
+        (binary_gives operator ty left right is_strict)
+  gives_any _ (plain_cast {from_type} {to_type} {source}) =
+      gives_after (cast_by context locals cast_value from_type to_type source) _ λ _ _. tt
+
+mod _ (program : Program) (sizes : Sizes) (context : Context) (types : List Ty) (room : ℕ) where
+  abbrev pub Fit : (steps : ℕ) {A : Type 0} (Post : A → Type 0) → Tree (Op ⊕ Call) A → Type 0
+  Fit steps Post = Fits program sizes steps Post room
+
+  -- The body fits, and leaves only in ways that meet `Post`. This is a record so that a goal still
+  -- names the body.
+  pub record Runs (steps : ℕ) (Post : Flow → Type 0) (body : Body) (locals : Locals) : Type 0 where
+    pub fits : Fit steps Post (run_body context types body locals)
+
+  -- What has to hold of a statement's flow for the rest of its body to fit.
+  abbrev pub After : (steps : ℕ) (Post : Flow → Type 0) → Body → Flow → Type 0
+  After steps Post rest (normally locals) = Runs steps Post rest locals
+  After _ Post _ flow = Post flow
+
+  then_fits :
+      (steps : ℕ) {A B : Type 0} {P : A → Type 0} {Q : B → Type 0} (t : Tree (Op ⊕ Call) A)
+      (next : A → Tree (Op ⊕ Call) B)
+      → Fit steps P t
+      → ((a : A) → P a → Fit steps Q (next a))
+      → Fit steps Q (t >>= next)
+  then_fits steps t next = in_turn {program = program} steps t next
+
+  found_fits : (steps : ℕ) {A : Type 0} {Post : A → Type 0} (found : Option A)
+      → ((a : A) → found ≡ some a → Post a)
+      → Fit steps Post (or_fault found)
+  found_fits steps none _ = faulting {program = program} steps
+  found_fits steps (some a) each = gives_back {program = program} steps a (each a refl)
+
+  action_fits : (steps : ℕ) {P : Value → Type 0} (action : Option Action)
+      → Gives P action
+      → Fit steps P (run_action action)
+  action_fits steps none _ = faulting {program = program} steps
+  action_fits steps (some (ret value)) holds = gives_back {program = program} steps value holds
+  action_fits _ (some fault) never = absurd never
+  action_fits _ (some (choose _ _)) never = absurd never
+  action_fits _ (some (op _ _)) never = absurd never
+
+  -- Writing a local leaves normally, with just that one changed.
+  finishing : (steps : ℕ) {Post : Flow → Type 0} (locals : Locals) (target : Local) (value : Value)
+      → Post (normally (update locals target value))
+      → Fit steps Post (finish_with context types locals target value)
+  finishing steps {Post} locals target value holds =
+      found_fits steps _ λ flow same. subst Post (by_type (get_elem? types target) same) holds
+    where
+      by_type : {flow : Flow} (ty : Option Ty)
+          → bind
+              (bind ty λ it. only_if (has_type context value it) (update locals target value))
+              (λ changed. some (normally changed))
+            ≡ some flow
+          → normally (update locals target value) ≡ flow
+      by_type {flow} none same = nothing same
+      by_type {flow} (some ty) same = by_test (has_type context value ty) same
+        where
+          by_test : (test : Bool)
+              → bind
+                  (only_if test (update locals target value))
+                  (λ changed. some (normally changed))
+                ≡ some flow
+              → normally (update locals target value) ≡ flow
+          by_test true same = cc only same
+          by_test false same = nothing same
+
+  after_fits : (steps : ℕ) {Post : Flow → Type 0} (rest : Body) (flow : Flow)
+      → After steps Post rest flow
+      → Fit steps Post (and_then (run_body context types rest) flow)
+  after_fits steps rest (normally locals) holds = holds.fits
+  after_fits steps {Post} rest (exiting depth locals) holds =
+      gives_back {program = program} steps {Post = Post} (exiting depth locals) holds
+  after_fits steps {Post} rest (returning value) holds =
+      gives_back {program = program} steps {Post = Post} (returning value) holds
+
+  -- A statement that builds no tables, and then the rest of its body.
+  first_fits :
+      (steps : ℕ) {Post : Flow → Type 0} (first : Statement) (rest : Body) (locals : Locals)
+      → is_some (late_method first) ≡ false
+      → Fit steps (After steps Post rest) (run_statement context types first locals)
+      → Runs steps Post (first ⨾ rest) locals
+  first_fits steps {Post} first rest locals no_tables fits = record {
+    fits =
+        subst⁻¹
+          (λ late. Fit steps Post (
+            reserving late for_tables (run_statement context types first locals)
+            >>= and_then (run_body context types rest)))
+          no_tables
+          (then_fits steps (run_statement context types first locals)
+            (and_then (run_body context types rest)) fits (after_fits steps rest));
+  }
+
+  by_action :
+      (steps : ℕ) {Post : Flow → Type 0} {P : Value → Type 0} (action : Option Action)
+      (target : Local) (locals : Locals)
+      → Gives P action
+      → ((value : Value) → P value → Post (normally (update locals target value)))
+      → Fit steps Post (run_action action >>= finish_with context types locals target)
+  by_action steps action target locals gives each =
+      then_fits steps (run_action action) (finish_with context types locals target)
+        (action_fits steps action gives)
+        λ value holds. finishing steps locals target value (each value holds)
+
+mod _ {program : Program} {sizes : Sizes} {context : Context} {types : List Ty} {room : ℕ} where
+  abbrev Goal : (steps : ℕ) (Post : Flow → Type 0) → Body → Locals → Type 0
+  Goal = Runs program sizes context types room
+
+  abbrev Next : (steps : ℕ) (Post : Flow → Type 0) → Body → Flow → Type 0
+  Next = After program sizes context types room
+
+  pub assigning :
+      {steps : ℕ} {Post : Flow → Type 0} {P : Value → Type 0} {target : Local} {rvalue : Rvalue}
+      {rest : Body} {locals : Locals}
+      → IsPlain rvalue
+      → Gives P (evaluate context locals rvalue)
+      → ((value : Value) → P value → Goal steps Post rest (update locals target value))
+      → Goal steps Post (assign target rvalue ⨾ rest) locals
+  assigning {steps} {target} {rest} {locals} (plain_operand {source}) gives each =
+      first_fits program sizes context types room steps (assign target (operand source)) rest locals
+        refl (by_action program sizes context types room steps _ target locals gives each)
+  assigning {steps} {target} {rest} {locals} (plain_binary {operator} {ty} {left} {right} _) gives
+        each =
+      first_fits program sizes context types room steps
+        (assign target (binary operator ty left right)) rest locals refl
+        (by_action program sizes context types room steps _ target locals gives each)
+  assigning {steps} {target} {rest} {locals} (plain_cast {from_type} {to_type} {source}) gives
+        each =
+      first_fits program sizes context types room steps
+        (assign target (cast from_type to_type source)) rest locals refl
+        (by_action program sizes context types room steps _ target locals gives each)
+
+  -- The same, where the value doesn't matter.
+  pub assigning_any :
+      {steps : ℕ} {Post : Flow → Type 0} {target : Local} {rvalue : Rvalue} {rest : Body}
+      {locals : Locals}
+      → IsPlain rvalue
+      → ((value : Value) → Goal steps Post rest (update locals target value))
+      → Goal steps Post (assign target rvalue ⨾ rest) locals
+  assigning_any {rvalue} {locals} plain each =
+      assigning plain (gives_any context locals rvalue plain) λ value _. each value
+
+  -- A call takes its callee's bound, and can return anything.
+  pub calling_then :
+      {steps : ℕ} {Post : Flow → Type 0} {target : Local} {id : FunctionId}
+      {operands : List Operand} {rest : Body} {locals : Locals} (bytes : ℕ)
+      → ((arguments : List Value) (result : Concrete)
+          → traverse (read context locals) operands ≡ some arguments
+          → TakesAtMost program sizes bytes
+              (call (record { id = id; generic_args = [] }) arguments result))
+      → bytes ≤ room
+      → ((value : Value) → Goal steps Post rest (update locals target value))
+      → Goal steps Post (Statement.call target (function id []) operands ⨾ rest) locals
+  calling_then {steps} {Post} {target} {id} {operands} {rest} {locals} bytes takes enough each =
+      first_fits program sizes context types room steps
+        (Statement.call target (function id []) operands) rest locals refl
+        (then_fits program sizes context types room steps _ _
+          (found_fits program sizes context types room steps
+            {Post = λ callee. record { id = id; generic_args = [] } ≡ callee}
+            (some (record { id = id; generic_args = [] })) λ _ same. cc only same)
+          λ callee is_callee.
+            then_fits program sizes context types room steps _ _
+              (found_fits program sizes context types room steps _ λ _ same. same)
+              λ arguments are_read.
+                then_fits program sizes context types room steps _ _
+                  (found_fits program sizes context types room steps {Post = λ _. Unit} _ λ _ _. tt)
+                  λ result _.
+                    then_fits program sizes context types room steps _ _
+                      (calling {program = program} steps _
+                        (subst (λ it. TakesAtMost program sizes bytes (call it arguments result))
+                          is_callee (takes arguments result are_read))
+                        enough)
+                      λ value _.
+                        finishing program sizes context types room steps locals target value
+                          (each value))
+
+  pub branching :
+      {steps : ℕ} {Post : Flow → Type 0} {condition : Operand} {when_true when_false rest : Body}
+      {locals : Locals}
+      → (bind (read context locals condition) as_bool ≡ some true
+          → Goal steps (Next steps Post rest) when_true locals)
+      → (bind (read context locals condition) as_bool ≡ some false
+          → Goal steps (Next steps Post rest) when_false locals)
+      → Goal steps Post (Statement.cond condition when_true when_false ⨾ rest) locals
+  branching {steps} {Post} {condition} {when_true} {when_false} {rest} {locals} on_true on_false =
+      first_fits program sizes context types room steps
+        (Statement.cond condition when_true when_false) rest locals refl
+        (then_fits program sizes context types room steps _ _
+          (found_fits program sizes context types room steps _ λ _ same. same) either)
+    where
+      either : (holds : Bool)
+          → bind (read context locals condition) as_bool ≡ some holds
+          → Fits program sizes steps (Next steps Post rest) room (
+              cond holds
+                (run_body context types when_true locals)
+                (run_body context types when_false locals))
+      either true same = (on_true same).fits
+      either false same = (on_false same).fits
+
+  pub blocking : {steps : ℕ} {Post : Flow → Type 0} {body rest : Body} {locals : Locals}
+      → Goal steps (λ flow. Next steps Post rest (after_block flow)) body locals
+      → Goal steps Post (block body ⨾ rest) locals
+  blocking {steps} {Post} {body} {rest} {locals} inner =
+      first_fits program sizes context types room steps (block body) rest locals refl (
+        then_fits program sizes context types room steps _ _ inner.fits λ flow holds.
+          gives_back {program = program} steps {Post = Next steps Post rest} (after_block flow)
+            holds)
+
+  -- A loop gives back what each turn took, so it needs no bound on its turns.
+  pub looping_while :
+      {steps : ℕ} {Post : Flow → Type 0} {body rest : Body} {locals : Locals}
+      (Holds : Locals → Type 0)
+      → ((turn : ℕ) (current : Locals)
+          → Holds current
+          → Goal turn
+              (λ flow. ⊎_elim Holds (Next steps Post rest) (after_iteration flow))
+              body current)
+      → Holds locals
+      → Goal steps Post (loop body ⨾ rest) locals
+  looping_while {steps} {Post} {body} {rest} {locals} Holds each holds =
+      first_fits program sizes context types room steps (loop body) rest locals refl (
+        looping {program = program} Holds _
+          (λ turn current still.
+            then_fits program sizes context types room turn _ _ (each turn current still).fits
+              λ flow known.
+                gives_back {program = program} turn {Post = ⊎_elim Holds (Next steps Post rest)}
+                  (after_iteration flow) known)
+          steps locals holds)
+
+  pub ending : {steps : ℕ} {Post : Flow → Type 0} {locals : Locals}
+      → Post (normally locals)
+      → Goal steps Post skip locals
+  ending {steps} {Post} {locals} holds = record {
+    fits = gives_back {program = program} steps {Post = Post} (normally locals) holds;
+  }
+
+  pub leaving : {steps : ℕ} {Post : Flow → Type 0} {depth : ℕ} {rest : Body} {locals : Locals}
+      → Post (exiting depth locals)
+      → Goal steps Post (exit depth ⨾ rest) locals
+  leaving {steps} {Post} {depth} {rest} {locals} holds =
+      first_fits program sizes context types room steps (exit depth) rest locals refl (
+        gives_back {program = program} steps {Post = Next steps Post rest} (exiting depth locals)
+          holds)
+
+  pub returning_then :
+      {steps : ℕ} {Post : Flow → Type 0} {source : Operand} {rest : Body} {locals : Locals}
+      → ((value : Value) → Post (returning value))
+      → Goal steps Post (return source ⨾ rest) locals
+  returning_then {steps} {Post} {source} {rest} {locals} each =
+      first_fits program sizes context types room steps (return source) rest locals refl (
+        found_fits program sizes context types room steps _
+          λ flow same. by_value (read context locals source) flow same)
+    where
+      by_value : (found : Option Value) (flow : Flow)
+          → bind found (λ value. some (returning value)) ≡ some flow
+          → Next steps Post rest flow
+      by_value none _ same = nothing same
+      by_value (some value) flow same =
+          let is_flow : returning value ≡ flow = cc only same in
+          subst (Next steps Post rest) is_flow (each value)
+
+-- A function with no generics, from what its body takes beyond its own frame.
+pub entering :
+    (program : Program) (sizes : Sizes) (f : Function) (id : FunctionId) (arguments : List Value)
+    (result : Concrete) (bytes : ℕ)
+    → program.functions id ≡ some f
+    → builds_tables f ≡ false
+    → (context : Context) → context_of program.declarations f [] ≡ some context
+    → can_start context f ≡ true
+    → sizes id ≤ bytes
+    → ((steps : ℕ)
+        → Runs program sizes context
+            (local_types f)
+            (bytes - sizes id)
+            steps
+            (λ _. Unit)
+            f.body
+            (get_elem? arguments))
+    → TakesAtMost program sizes bytes
+        (call (record { id = id; generic_args = [] }) arguments result)
+entering program sizes f id arguments result bytes found no_tables context is_context starts own
+      body =
+    record {
+      own = own;
+      rest = λ steps.
+          subst⁻¹
+            (λ it.
+              Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id)
+                (tree_for program it
+                  (call (record { id = id; generic_args = [] }) arguments result)))
+            found
+            (performing {program = program} steps (reserve for_frame) _ tt λ _.
+              subst⁻¹
+                (λ it.
+                  Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id)
+                    (reserving it for_tables started))
+                no_tables (start_fits steps));
+    }
+  where
+    ready : Context → Tree (Op ⊕ Call) Value
+    ready it =
+        cond (goes_on it f arguments result)
+          (or_fault (check_result it f result) >>= λ _. run_function it f arguments)
+          (aborting type_overflow)
+
+    started : Tree (Op ⊕ Call) Value
+    started = or_fault (context_of program.declarations f []) >>= ready
+
+    start_fits :
+        (steps : ℕ) → Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id) started
+    start_fits steps =
+        in_turn {program = program} steps (or_fault (context_of program.declarations f [])) ready
+          (found_fits program sizes context (local_types f) _ steps _ λ _ same. same)
+          λ it same. subst Ready (some_is (sym is_context ∙ same)) ready_fits
+      where
+        some_is : {it : Context} → some context ≡ some it → context ≡ it
+        some_is same = cc only same
+
+        Ready : Context → Type 0
+        Ready it = Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id) (ready it)
+
+        ran : Tree (Op ⊕ Call) Value
+        ran = or_fault (check_result context f result) >>= λ _. run_function context f arguments
+
+        run_fits : Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id) ran
+        run_fits =
+            in_turn {program = program} steps _ _
+              (found_fits program sizes context (local_types f) _ steps {Post = λ _. Unit}
+                (check_result context f result) λ _ _. tt)
+              λ _ _.
+                in_turn {program = program} steps _ _
+                  (found_fits program sizes context (local_types f) _ steps
+                    {Post = λ locals. get_elem? arguments ≡ locals}
+                    (only_if (have_types context arguments f.parameters) (get_elem? arguments))
+                    λ _ same. kept (have_types context arguments f.parameters) same)
+                  λ locals are_arguments.
+                    in_turn {program = program} steps _ _
+                      (subst
+                        (λ it.
+                          Runs program sizes context (local_types f) (bytes - sizes id) steps
+                            (λ _. Unit) f.body it)
+                        are_arguments (body steps)).fits
+                      λ flow _.
+                        found_fits program sizes context (local_types f) _ steps
+                          (returned_value context f.result flow) λ _ _. tt
+
+        ready_fits : Ready context
+        ready_fits =
+            subst⁻¹
+              (λ can.
+                Fits program sizes steps {A = Value} (λ _. Unit) (bytes - sizes id)
+                  (cond
+                    (can
+                      || all is_some context.environment
+                        && not (
+                            holds_of (concrete context f.result) (λ own. same_type own result)
+                            && have_types context arguments f.parameters))
+                    ran (aborting type_overflow)))
+              starts run_fits

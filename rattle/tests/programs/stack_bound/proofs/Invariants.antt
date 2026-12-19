@@ -1,0 +1,17 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.stack_bound.crate.given use leaves-given, weigh-given
+from RattleGenerated.Prelude use ℕ, ◌<◌
+
+abbrev pub weigh {𝓁} : weigh-given {𝓁, _}
+weigh = record {
+  loop-n = λ now. now.sum < 256;
+  loop-n-measure = λ now. now.n;
+}
+
+abbrev pub leaves-size : (depth n : ℕ) → ℕ
+leaves-size depth _ = depth

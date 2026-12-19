@@ -1,0 +1,45 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A program whose stack has a proved bound. `bound/` has that proof.
+
+#![targets("x86_64-linux")]
+#![total]
+
+fn digit(n: u32) -> u32
+    ensures { result < 10 }
+{
+    n % 10
+}
+
+/// The sum of the number's digits, modulo 256.
+fn weigh(mut n: u32) -> u32
+    ensures { result < 256 }
+{
+    let mut sum = 0;
+    while n != 0 {
+        sum = (sum + digit(n)) % 256;
+        n /= 10;
+    }
+    sum
+}
+
+/// Weighs each leaf of a binary tree of this depth, and adds them up modulo 256.
+fn leaves(depth: u32, n: u32) -> u32
+    requires { depth ≤ 5 }
+    ensures { result < 256 }
+{
+    if depth == 0 {
+        weigh(n)
+    } else {
+        let left = leaves(depth - 1, n / 2);
+        let right = leaves(depth - 1, n / 3);
+        (left + right) % 256
+    }
+}
+
+fn main() -> u8
+    ensures { result < 100 }
+{
+    (leaves(5, 1_000_000_000) % 100) as u8
+}

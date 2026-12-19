@@ -1,0 +1,224 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The most stack that each function's calls take.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from RattleDenotation.Context use Context, as_bool, has_type
+from RattleDenotation.Denotation use Flow
+from RattleDenotation.Expressions use Locals, read, scalar_value, update
+from RattleDenotation.Operations use call
+from RattleDenotation.Program use Program
+from RattleIntegers.Integer use eqb_ℤ, pos, ◌-ℤ◌
+from RattleLanguage.Operators use binary_mode, binary_value, constant_value
+from RattleLanguage.Options use bind, only_if, traverse
+from RattleLanguage.Syntax use
+    BinaryOp, Body, Local, Operand, Ty, assign, binary, constant, eq, int, strict, sub, u32, ◌⨾◌
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value, bool, int
+from RattleStack.Fits use TakesAtMost
+from RattleStack.Ledger use Sizes
+from RattleStack.Proofs.Bodies use
+    IsResult, Runs, assigning, assigning_any, binary_gives, blocking, branching, calling_then,
+    ending, entering, kept, leaving, looping_while, plain_binary, plain_cast, plain_operand,
+    returning_then
+from RattleStack.Proofs.Rules use widening
+from StackBound.Code use digit, digit-id, leaves, leaves-id, main, main-id, weigh, weigh-id
+from StackBound.Frames use HasCode, HasFrames, stack_bytes
+from native.List use get_elem?
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A call's first argument, where its operands are read one by one.
+first_is : {a : Value} {arguments : List Value} (first second : Option Value)
+    → ((value : Value) → first ≡ some value → a ≡ value)
+    → traverse (λ it. it) [ first, second ] ≡ some arguments
+    → (other : Value) × ([ a, other ] ≡ arguments)
+first_is (some x) (some y) known same = (y, ap (λ it. [ it, y ]) (known x refl) ∙ cc only same)
+first_is none _ _ same = absurd (cc only same)
+first_is (some _) none _ same = absurd (cc only same)
+
+compared : (n : ℕ) {a b value : Value}
+    → some (int u32 (pos n)) ≡ some a
+    → int u32 (pos 0) ≡ b
+    → binary_value eq a b ≡ some value
+    → bool (eqb_ℤ (pos n) (pos 0)) ≡ value
+compared n {a} {b} {value} left right result = some-injective _ _ (
+    subst (λ it. binary_value eq (int u32 (pos n)) it ≡ some value) (sym right)
+      (subst (λ it. binary_value eq it b ≡ some value) (sym (some-injective _ _ left)) result))
+
+predecessor : (n : ℕ) → pos (suc n) -ℤ pos 1 ≡ pos n
+predecessor n = grind
+
+one_less : (n : ℕ) {a b value : Value}
+    → some (int u32 (pos (suc n))) ≡ some a
+    → int u32 (pos 1) ≡ b
+    → binary_value (sub strict) a b ≡ some value
+    → int u32 (pos n) ≡ value
+one_less n {a} {b} {value} left right result =
+    ap (λ it. int u32 it) (sym (predecessor n))
+    ∙ kept _ (
+        subst (λ it. binary_value (sub strict) (int u32 (pos (suc n))) it ≡ some value) (sym right)
+          (subst (λ it. binary_value (sub strict) it b ≡ some value) (sym (some-injective _ _ left))
+            result))
+
+-- An assignment whose value matters to what follows.
+computing :
+    {program : Program} {sizes : Sizes} {context : Context} {types : List Ty} {room steps : ℕ}
+    {Post : Flow → Type 0} {target : Local} {operator : BinaryOp} {ty : Ty} {left right : Operand}
+    {rest : Body} {locals : Locals}
+    → binary_mode operator ≡ strict
+    → ((value a b : Value)
+        → read context locals left ≡ some a
+        → read context locals right ≡ some b
+        → binary_value operator a b ≡ some value
+        → Runs program sizes context types room steps Post rest (update locals target value))
+    → Runs program sizes context types room steps Post
+        (assign target (binary operator ty left right) ⨾ rest)
+        locals
+computing {context} {operator} {ty} {left} {right} {locals} is_strict each =
+    assigning {P = IsResult context locals operator left right} (plain_binary is_strict)
+      (binary_gives context locals operator ty left right is_strict)
+      λ value known. each value known.0 known.1 known.2 known.3 known.4
+
+mod _ (program : Program) (sizes : Sizes) (code : HasCode program) (frames : HasFrames sizes) where
+  abbrev context : Context
+  context = record { declarations = program.declarations; environment = [] }
+
+  -- No local matters to a constant.
+  constant_is : (bits : ℕ) {value : Value}
+      → constant_value (int u32) bits ≡ some (int u32 (pos bits))
+      → scalar_value context (int u32) bits ≡ some value
+      → int u32 (pos bits) ≡ value
+  constant_is bits {value} is_known same = kept (has_type context (int u32 (pos bits)) (int u32)) (
+      subst (λ it. bind it (λ own. only_if (has_type context own (int u32)) own) ≡ some value)
+        is_known same)
+
+  pub digit_takes : (arguments : List Value) (result : Concrete)
+      → TakesAtMost program sizes 256
+          (call (record { id = digit-id; generic_args = [] }) arguments result)
+  digit_takes arguments result =
+      entering program sizes digit digit-id arguments result 256 code.has_digit refl context refl
+        refl frames.of_digit λ steps. assigning_any (plain_binary refl) λ _. returning_then λ _. tt
+
+  pub weigh_takes : (arguments : List Value) (result : Concrete)
+      → TakesAtMost program sizes 544
+          (call (record { id = weigh-id; generic_args = [] }) arguments result)
+  weigh_takes arguments result =
+      entering program sizes weigh weigh-id arguments result 544 code.has_weigh refl context refl
+        refl (omega frames.of_weigh)
+        λ steps. assigning_any plain_operand λ _. blocking (
+          looping_while (λ _. Unit)
+            (λ turn current _. assigning_any (plain_binary refl) λ _.
+              branching
+                (λ _. assigning_any plain_operand λ _.
+                  calling_then 256 (λ given type _. digit_takes given type) (omega frames.of_weigh)
+                    λ _. assigning_any (plain_binary refl) λ _.
+                      assigning_any (plain_binary refl)
+                        λ _. assigning_any (plain_binary refl) λ _. ending (ending tt))
+                λ _.
+                  -- The loop's exit, and then what follows it.
+                  leaving (assigning_any plain_operand λ _. returning_then λ _. tt))
+            tt)
+
+  -- ## The recursion
+
+  -- One frame for each depth down to 0, and then `weigh`. The depth is the first argument, and the
+  -- contract's bound on it isn't used here.
+  abbrev pub leaves_bytes : (depth : ℕ) → ℕ
+  leaves_bytes depth = suc depth * 368 + 544
+
+  Turn : (depth : ℕ) → Type 0
+  Turn depth =
+      (other : Value) (result : Concrete)
+      → TakesAtMost program sizes (leaves_bytes depth) (
+          call (record { id = leaves-id; generic_args = [] }) [ int u32 (pos depth), other ] result)
+
+  -- What a call of `leaves` with these operands takes, from what that depth takes.
+  one_turn : (depth : ℕ) {lower next : Value}
+      → Turn depth
+      → int u32 (pos depth) ≡ lower
+      → (given : List Value) (type : Concrete)
+      → traverse (λ it. it) [ some lower, some next ] ≡ some given
+      → TakesAtMost program sizes
+          (leaves_bytes depth)
+          (call (record { id = leaves-id; generic_args = [] }) given type)
+  unfolding Turn
+  one_turn depth {lower} {next} turn is_lower given type are_read =
+      let first =
+        first_is (some lower) (some next) (λ _ same. is_lower ∙ some-injective _ _ same) are_read in
+      subst
+        (λ it.
+          TakesAtMost program sizes (leaves_bytes depth)
+            (call (record { id = leaves-id; generic_args = [] }) it type))
+        first.1 (turn first.0 type)
+
+  leaves_turn : (depth : ℕ) → Turn depth
+  unfolding Turn
+  leaves_turn zero other result =
+      entering program sizes leaves leaves-id _ result (leaves_bytes 0) code.has_leaves refl context
+        refl refl (omega frames.of_leaves)
+        λ steps. computing refl λ is_zero _ _ left right same.
+          let always : bool true ≡ is_zero = compared 0 left (constant_is 0 refl right) same in
+          branching
+            (λ _.
+              calling_then 544 (λ given type _. weigh_takes given type) (omega frames.of_leaves)
+                λ _. ending (returning_then λ _. tt))
+            λ never. absurd (cc only (subst (λ it. as_bool it ≡ some false) (sym always) never))
+  leaves_turn (suc depth) other result =
+      entering program sizes leaves leaves-id _ result (leaves_bytes (suc depth)) code.has_leaves
+        refl context refl refl (omega frames.of_leaves)
+        λ steps. assigning_any (plain_binary refl) λ _.
+          branching
+            (λ _.
+              calling_then 544 (λ given type _. weigh_takes given type) (omega frames.of_leaves)
+                λ _. ending (returning_then λ _. tt))
+            λ _. computing refl λ lower _ _ left right same.
+              assigning_any (plain_binary refl) λ half.
+                calling_then (leaves_bytes depth)
+                  (one_turn depth {lower = lower} {next = half} (leaves_turn depth)
+                    (one_less depth left (constant_is 1 refl right) same))
+                  (omega frames.of_leaves)
+                  λ _. computing refl λ lower _ _ left right same.
+                    assigning_any (plain_binary refl) λ third.
+                      calling_then (leaves_bytes depth)
+                        (one_turn depth {lower = lower} {next = third} (leaves_turn depth)
+                          (one_less depth left (constant_is 1 refl right) same))
+                        (omega frames.of_leaves)
+                        λ _. assigning_any (plain_binary refl) λ _.
+                          assigning_any (plain_binary refl) λ _. ending (returning_then λ _. tt)
+
+  -- The contract: `requires { depth ≤ 5 }`, and at most 2752 bytes.
+  pub leaves_takes : (depth : ℕ) (other : Value) (result : Concrete)
+      → depth ≤ 5
+      → TakesAtMost program sizes 2752 (
+          call (record { id = leaves-id; generic_args = [] }) [ int u32 (pos depth), other ] result)
+  unfolding Turn
+  leaves_takes depth other result shallow =
+      widening {program = program} _ (omega shallow) (leaves_turn depth other result)
+
+  pub main_takes : (arguments : List Value) (result : Concrete)
+      → TakesAtMost program sizes stack_bytes
+          (call (record { id = main-id; generic_args = [] }) arguments result)
+  main_takes arguments result =
+      entering program sizes main main-id arguments result stack_bytes code.has_main refl context
+        refl refl (omega frames.of_main)
+        λ steps.
+          calling_then 2752
+            (λ given type are_read.
+              let first =
+                first_is {a = int u32 (pos 5)}
+                  (read context (get_elem? arguments) (constant (int u32) 5))
+                  (read context (get_elem? arguments) (constant (int u32) 1000000000))
+                  (λ _ same. constant_is 5 refl same) are_read in
+              subst
+                (λ it.
+                  TakesAtMost program sizes 2752
+                    (call (record { id = leaves-id; generic_args = [] }) it type))
+                first.1 (leaves_takes 5 first.0 type omega))
+            (omega frames.of_main)
+            λ _.
+              assigning_any (plain_binary refl)
+                λ _. assigning_any plain_cast λ _. returning_then λ _. tt

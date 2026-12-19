@@ -1,0 +1,103 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The compiler's MIR for `src/main.rt`. `:mir` prints all from the first id on, and `:code_test`
+-- compares the two.
+
+from RattleLanguage.Syntax use
+    Function, FunctionId, Statement, add, assign, binary, block, bool, cast, constant, copy, div,
+    eq, exit, function, int, loop, ne, non_null, operand, raw_pointer, rem, return, skip, strict,
+    sub, u32, u8, unit, usize, ◌⨾◌
+from std.List use [], ◌∷◌
+
+abbrev pub digit-id : FunctionId
+digit-id = 570154189438131931
+
+abbrev pub digit : Function
+digit = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32 ];
+  result = int u32;
+  variables =
+      [ int u32, non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 1 (binary (rem strict) (int u32) (copy 0) (constant (int u32) 10))
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+abbrev pub weigh-id : FunctionId
+weigh-id = 15267129467691730024
+
+abbrev pub weigh : Function
+weigh = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32 ];
+  result = int u32;
+  variables = [ int u32, int u32, bool, int u32, int u32, int u32, non_null, non_null, usize,
+      int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 2 (operand (constant (int u32) 0))
+      ⨾ block (
+          loop (
+            assign 3 (binary ne (int u32) (copy 0) (constant (int u32) 0))
+            ⨾ Statement.cond (copy 3)
+                (assign 5 (operand (copy 2))
+                  ⨾ Statement.call 6 (function 570154189438131931 []) [ copy 0 ]
+                  ⨾ assign 4 (binary (add strict) (int u32) (copy 5) (copy 6))
+                  ⨾ assign 2 (binary (rem strict) (int u32) (copy 4) (constant (int u32) 256))
+                  ⨾ assign 0 (binary (div strict) (int u32) (copy 0) (constant (int u32) 10))
+                  ⨾ skip)
+                (exit 1 ⨾ skip)
+            ⨾ skip)
+          ⨾ skip)
+      ⨾ assign 1 (operand (copy 2))
+      ⨾ return (copy 1)
+      ⨾ skip;
+}
+
+abbrev pub leaves-id : FunctionId
+leaves-id = 262042027187036018
+
+abbrev pub leaves : Function
+leaves = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [ int u32, int u32 ];
+  result = int u32;
+  variables = [ int u32, bool, int u32, int u32, int u32, int u32, int u32, int u32, int u32,
+      non_null, non_null, usize, int u32, unit, raw_pointer, non_null, non_null ];
+  body =
+      assign 3 (binary eq (int u32) (copy 0) (constant (int u32) 0))
+      ⨾ Statement.cond (copy 3)
+          (Statement.call 2 (function 15267129467691730024 []) [ copy 1 ] ⨾ skip)
+          (assign 6 (binary (sub strict) (int u32) (copy 0) (constant (int u32) 1))
+            ⨾ assign 7 (binary (div strict) (int u32) (copy 1) (constant (int u32) 2))
+            ⨾ Statement.call 4 (function 262042027187036018 []) [ copy 6, copy 7 ]
+            ⨾ assign 8 (binary (sub strict) (int u32) (copy 0) (constant (int u32) 1))
+            ⨾ assign 9 (binary (div strict) (int u32) (copy 1) (constant (int u32) 3))
+            ⨾ Statement.call 5 (function 262042027187036018 []) [ copy 8, copy 9 ]
+            ⨾ assign 10 (binary (add strict) (int u32) (copy 4) (copy 5))
+            ⨾ assign 2 (binary (rem strict) (int u32) (copy 10) (constant (int u32) 256))
+            ⨾ skip)
+      ⨾ return (copy 2)
+      ⨾ skip;
+}
+
+abbrev pub main-id : FunctionId
+main-id = 16768691275897668229
+
+abbrev pub main : Function
+main = record {
+  generics = record { parameter_count = 0; terms = [] };
+  parameters = [];
+  result = int u8;
+  variables = [ int u8, int u32, int u32, non_null, non_null, usize, int u32, unit, raw_pointer,
+      non_null, non_null ];
+  body =
+      Statement.call 2 (function 262042027187036018 [])
+        [ constant (int u32) 5, constant (int u32) 1000000000 ]
+      ⨾ assign 1 (binary (rem strict) (int u32) (copy 2) (constant (int u32) 100))
+      ⨾ assign 0 (cast (int u32) (int u8) (copy 1))
+      ⨾ return (copy 0)
+      ⨾ skip;
+}

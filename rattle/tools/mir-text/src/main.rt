@@ -1,0 +1,293 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! `mir_text CRATE NAME.. -- FILE..` prints the MIR of these functions of a crate as AnTT's text,
+//! for a proof about them. The files hold the MIR of the crate and of those below it.
+//!
+//! It knows only numbers, loops and calls, and refuses the rest.
+
+#![targets("x86_64-linux")]
+
+use base::ItemId;
+use codegen::Unit;
+use mir::{
+    AbortKind, Arm, BinaryOp, Body, Entry, Function, FunctionRef, IntTy, List, Mode, Operand,
+    Rvalue, Statement, Ty,
+};
+use mir_library::Foreign;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: mir_text CRATE NAME.. -- FILE..";
+
+type Text = Result<String, String>;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let Ok(mut arguments) = std::env::try_args() else {
+        let _ = io::stderr().write_all(b"error: can't read the arguments as UTF-8\n");
+        return ExitCode::FAILURE;
+    };
+    arguments.next();
+    let words: Vec<String> = arguments.collect();
+
+    match run(&words) {
+        Ok(text) => match io::stdout().write_all(text.as_bytes()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        Err(error) => {
+            let _ = io::stderr().write_all(format!("error: {error}\n").as_bytes());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[unconfined]
+fn run(words: &[String]) -> Text {
+    let [crate_name, rest @ ..] = words else {
+        return Err(String::from(USAGE));
+    };
+    let (mut names, mut units, mut are_files) = (Vec::new(), Vec::new(), false);
+    for word in rest {
+        if word.as_str() == "--" {
+            are_files = true;
+        } else if are_files {
+            let file = fs::read(word).map_err(|error| format!("can't read {word}: {error}"))?;
+            units.push(read_unit(&file).ok_or_else(|| format!("{word} isn't a file of MIR"))?);
+        } else {
+            names.push(word);
+        }
+    }
+
+    let mut text = String::new();
+    for name in names {
+        let id = ItemId::root(crate_name).child(name);
+        let mut function = None;
+        for unit in &units {
+            for it in unit.functions() {
+                if it.id() == id {
+                    function = Some(function_text(it.item().get())?);
+                }
+            }
+        }
+        let Some(function) = function else {
+            return Err(format!("{crate_name} has no function {name}"));
+        };
+        let bits = id.to_bits();
+        text.push_str(&format!("\nabbrev pub {name}-id : FunctionId\n{name}-id = {bits}\n"));
+        text.push_str(&format!("\nabbrev pub {name} : Function\n{name} = {function}\n"));
+    }
+    Ok(text)
+}
+
+fn read_unit(file: &[u8]) -> Option<Unit> {
+    let (_, rest) = file_header::Header::split(file)?;
+    let (_, rest) = file_header::split_versions(rest)?;
+    let (_, rest) = codegen::split_limits(rest)?;
+    let (unit, _): (Unit, Foreign) = encoding::from_bytes(rest).ok()?;
+    Some(unit)
+}
+
+fn refused<T>(what: &str) -> Result<T, String> {
+    Err(format!("this can't print the MIR, which has {what}"))
+}
+
+fn function_text(it: Function<'_>) -> Text {
+    let Function {
+        generics,
+        parameters,
+        result,
+        variables,
+        body,
+        entry,
+        ..
+    } = it;
+    let Entry::Resume(..) = entry else {
+        let mut terms = generics.terms;
+        if generics.parameter_count != 0 || terms.next().is_some() {
+            return refused("generics");
+        }
+        return Ok(format!(
+            "record {{\n  generics = record {{ parameter_count = 0; terms = [] }};\n  parameters = {};\n  result = {};\n  variables = {};\n  body =\n{};\n}}",
+            types_text(parameters)?,
+            ty_text(result)?,
+            types_text(variables)?,
+            body_text(body, 2)?
+        ));
+    };
+    refused("a coroutine")
+}
+
+fn list_text(items: &[String]) -> String {
+    if items.is_empty() {
+        return String::from("[]");
+    }
+    format!("[ {} ]", items.join(", "))
+}
+
+fn types_text(mut list: List<'_, Ty>) -> Text {
+    let mut items = Vec::new();
+    while let Some(ty) = list.next() {
+        items.push(ty_text(ty)?);
+    }
+    Ok(list_text(&items))
+}
+
+fn ty_text(ty: Ty) -> Text {
+    let name = match ty {
+        Ty::Unit => "unit",
+        Ty::Bool => "bool",
+        Ty::Usize => "usize",
+        Ty::Isize => "isize",
+        Ty::NonNull => "non_null",
+        Ty::RawPointer => "raw_pointer",
+        Ty::Int(it) => return Ok(format!("int {}", int_text(it))),
+        other => return refused(&format!("the type {other:?}, which isn't a number's")),
+    };
+    Ok(String::from(name))
+}
+
+fn int_text(ty: IntTy) -> &'static str {
+    match ty {
+        IntTy::U8 => "u8",
+        IntTy::U16 => "u16",
+        IntTy::U32 => "u32",
+        IntTy::U64 => "u64",
+        IntTy::U128 => "u128",
+        IntTy::I8 => "i8",
+        IntTy::I16 => "i16",
+        IntTy::I32 => "i32",
+        IntTy::I64 => "i64",
+        IntTy::I128 => "i128",
+    }
+}
+
+fn body_text(mut body: Body<'_>, depth: usize) -> Text {
+    let indent = "  ".repeat(depth);
+    let mut text = String::new();
+    while let Some(statement) = body.next() {
+        text.push_str(&format!("{indent}{} ⨾\n", statement_text(statement, depth)?));
+    }
+    text.push_str(&format!("{indent}skip"));
+    Ok(text)
+}
+
+fn nested(body: Body<'_>, depth: usize) -> Text {
+    Ok(format!("(\n{})", body_text(body, depth + 1)?))
+}
+
+fn statement_text(statement: Statement<'_>, depth: usize) -> Text {
+    Ok(match statement {
+        Statement::Assign(local, value) => format!("assign {local} ({})", rvalue_text(value)?),
+        Statement::Call(local, FunctionRef::Function(id, mut generics), arguments) => {
+            if generics.next().is_some() {
+                return refused("a generic call");
+            }
+            format!(
+                "Statement.call {local} (function {} []) {}",
+                id.to_bits(),
+                operands_text(arguments)?
+            )
+        }
+        Statement::Cond(test, yes, no) => format!(
+            "Statement.cond ({}) {} {}",
+            operand_text(test)?,
+            nested(yes, depth)?,
+            nested(no, depth)?
+        ),
+        Statement::Switch(value, arms, rest) => {
+            format!("switch ({}) ({})", operand_text(value)?, arms_text(arms, rest, depth)?)
+        }
+        Statement::Block(body) => format!("block {}", nested(body, depth)?),
+        Statement::Loop(body) => format!("loop {}", nested(body, depth)?),
+        Statement::Exit(count) => format!("exit {count}"),
+        Statement::Return(value) => format!("return ({})", operand_text(value)?),
+        Statement::Label(n) => format!("label {n}"),
+        Statement::Abort(AbortKind::UserAbort) => String::from("abort user_abort"),
+        Statement::Unreachable => String::from("unreachable"),
+        other => return refused(&format!("the statement {other:?}")),
+    })
+}
+
+fn arms_text<'a>(mut arms: List<'a, Arm<'a>>, rest: Body<'a>, depth: usize) -> Text {
+    let (mut text, mut open) = (String::new(), 0);
+    while let Some(Arm { mut keys, body }) = arms.next() {
+        let mut numbers = Vec::new();
+        while let Some(key) = keys.next() {
+            numbers.push(format!("{key}"));
+        }
+        text.push_str(&format!("arm {} {} (", list_text(&numbers), nested(body, depth)?));
+        open += 1;
+    }
+    text.push_str(&format!("otherwise {}", nested(rest, depth)?));
+    text.push_str(&")".repeat(open));
+    Ok(text)
+}
+
+fn operand_text(operand: Operand) -> Text {
+    Ok(match operand {
+        Operand::Copy(local) => format!("copy {local}"),
+        Operand::Constant(ty, bits) => format!("constant ({}) {bits}", ty_text(ty)?),
+        Operand::WideConstant(ty, bits) => format!("constant ({}) {bits}", ty_text(ty)?),
+    })
+}
+
+fn operands_text(mut list: List<'_, Operand>) -> Text {
+    let mut items = Vec::new();
+    while let Some(operand) = list.next() {
+        items.push(operand_text(operand)?);
+    }
+    Ok(list_text(&items))
+}
+
+fn mode_text(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Strict => "strict",
+        Mode::Wrapping => "wrapping",
+        Mode::Saturating => "saturating",
+        Mode::AnyNan => "any_nan",
+    }
+}
+
+fn operator_text(op: BinaryOp) -> Text {
+    let (name, mode) = match op {
+        BinaryOp::Add(mode) => ("add", mode),
+        BinaryOp::Sub(mode) => ("sub", mode),
+        BinaryOp::Mul(mode) => ("mul", mode),
+        BinaryOp::Div(mode) => ("div", mode),
+        BinaryOp::Rem(mode) => ("rem", mode),
+        BinaryOp::Eq => return Ok(String::from("eq")),
+        BinaryOp::Ne => return Ok(String::from("ne")),
+        BinaryOp::Lt => return Ok(String::from("lt")),
+        BinaryOp::Le => return Ok(String::from("le")),
+        BinaryOp::Gt => return Ok(String::from("gt")),
+        BinaryOp::Ge => return Ok(String::from("ge")),
+        _ => return refused("an operator that isn't arithmetic or a comparison"),
+    };
+    Ok(format!("({name} {})", mode_text(mode)))
+}
+
+fn rvalue_text(value: Rvalue<'_>) -> Text {
+    Ok(match value {
+        Rvalue::Operand(it) => format!("operand ({})", operand_text(it)?),
+        Rvalue::Binary(op, ty, left, right) => format!(
+            "binary {} ({}) ({}) ({})",
+            operator_text(op)?,
+            ty_text(ty)?,
+            operand_text(left)?,
+            operand_text(right)?
+        ),
+        Rvalue::Cast(from, to, it) => {
+            format!("cast ({}) ({}) ({})", ty_text(from)?, ty_text(to)?, operand_text(it)?)
+        }
+        Rvalue::TruncatingCast(from, to, it) => format!(
+            "truncating_cast ({}) ({}) ({})",
+            ty_text(from)?,
+            ty_text(to)?,
+            operand_text(it)?
+        ),
+        other => return refused(&format!("the value {other:?}")),
+    })
+}
