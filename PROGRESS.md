@@ -130,11 +130,11 @@ The eight open false-statement rows (`BACKLOG.md` A.1):
 | C104 | **narrowed**: a check of a folder below a library's root lists what the folder passes on whole; a stale facade is still open | `a_check_of_a_folder_lists_…`; `open_row_c104_…` shows what is open |
 | C93, C116, E280 | **re-tested and marked open**: a test shows each fault | `open_row_c93_…`, `open_row_c116_…`, `open_row_e280_…` |
 | E273 | **open**: a fix was tried and left out, since its test did not build | none |
-| C117 | **open**: not worked on | none |
+| C117 | **re-tested and marked open**: a cycle of two plug-ins' fall-backs is now cut at one edge in either order of the root's imports, and a check over a warm cache after an edit that closes the cycle tells what a check from scratch tells. A host's flat names of modules and a lent file, the row's other roads, are not tested | `c117_a_cycle_of_two_fall_backs_is_cut_at_one_edge_on_every_road` in `crates/antt-elab/src/tests/plugin_looks.rs` |
 
 Each `open_row_…` test passes while its fault stays, and says that whoever mends the row has to turn
 its claim round. The blocker for the rest (`BACKLOG.md` TOOL-06): the agents stopped on a usage limit,
-and E273, C117 and C116's class need design work (C116 and E280 are classes, not single faults).
+and E273, C117's untested roads and C116's class need design work (C116 and E280 are classes, not single faults).
 
 ## P3 Front end
 
@@ -246,6 +246,8 @@ stand for the final tree; the later changes are all in `rattle/`.
 | Compiler bootstrap from nothing (the `bootstrap-weekly.yml` wrapper) | `ci/bootstrap.sh`, after `rm -rf rattle/build` | **Passed**: "Stages 4 and 5 are equal. The compiler is build/rattle, and no theorem covers it.", 147m54s, exit 0. `sha256sum build/rattle`: `d32f2cc0b22ec6b1fd072d307b702766e22179e575a35d06fbcc290bb717d984` |
 | Tests | `ci/rattle-tests.sh tests` | **4,114 of 4,117 passed; the 3 others timed out**: `//compiler:lemmas_test` (600s), `//tests/prover:slices_test` and `//tests/prover/files:stale_test` (about 1,800s each), 103m51s, exit 3. Other users' jobs held the machine at a load of about 150 on 128 threads during this run. Once the load was down to about 20, `bazel test --define checked=off //compiler:lemmas_test //tests/prover/files:stale_test //tests/prover:slices_test` gave "3 tests pass" (`slices_test` in 79.7s, `stale_test` in 213.8s), exit 0. `lemmas_test` was given as a cached pass, so it was run again with `--nocache_test_results`: "1 test passes", exit 0. The first full run on the merged tree, before RC-57 was dropped, had passed all three. |
 | Compiler proofs | `ci/rattle-tests.sh proofs` | **Passed**: "Executed 302 out of 307 tests: 307 tests pass.", 26m06s, exit 0 |
+| Tests, again, with no result taken from Bazel's cache | `bazel test --define checked=off --nocache_test_results //...` in `rattle`, over the same build | **Passed**: "Executed 4117 out of 4117 tests: 4117 tests pass.", 48m41s, exit 0, at a load of about 15 |
+| AnTT landing gate with C117's test added | `ci/antt-gate.sh` | **Passed**: "devloop green — LANDING RUN", 16m39s, exit 0 |
 
 What these runs found, and what was done about it:
 
@@ -269,7 +271,8 @@ What these runs found, and what was done about it:
   from before RC-59. Both were still refused, now by RC-59's error, and they were made to look for its
   words (P3, above).
 - The last full test run timed out on three tests while the shared machine was overloaded. All three
-  passed when run again with less load. No code was changed between the two runs.
+  passed when run again with less load, and then the whole suite passed in one run with no cached
+  results. No code was changed between these runs.
 
 ## Phases and their exit checks
 
@@ -277,8 +280,8 @@ What these runs found, and what was done about it:
 |---|---|---|
 | P0 Baseline | Every result recorded, failures listed | **Passed**. Bazelisk installed, bootstrap stages 4 and 5 equal, proofs 307 of 307, AnTT gate and `lake build` passed. The 2 test failures (relay timing under load) are listed, and both passed when run again alone. `BACKLOG.md` has 470 entries. |
 | P1 Foundation | Every workflow's commands pass locally | **Passed**. The five workflows' scripts all ran (see P1 and the final checks). The release script writes checksummed binaries the same way twice. AnTT's pin stays on nightly, because the gate fails on stable: clippy errors and the Miri records (TOOL-01). |
-| P2 Checker | Every open false-statement row closed or re-tested and marked, the gate green, Mathlib PASSED | **Partly met**. The gate is green and Mathlib PASSED (final checks). (a) to (e) are done, with fixtures, and the fuzzer had a clean hour. Of the eight rows, E291 is cured, C104 narrowed, and C93, C116 and E280 re-tested and marked open by tests. C125, E273 and C117 are open with no test. Blocker: TOOL-06 (a fix for C125 broke five tests; E273, C117 and C116's class need design work). |
-| P3 Front end | The list updated, tests pass, bootstrap still byte-identical | **Partly met**. The list in `THREAT_MODEL_DETAILS.md` is updated and stages 4 and 5 are equal. The tests pass once the three timeouts from load are run again. 5,000 generated programs were run against rustc, and all 31 differences are one known bug (RF-40). Nine entries are fixed with a regression test each (RF-51, -56, -67, -68, -69, RC-58, -59, -71, -72). Every other front-end bug is still open. Blocker: TOOL-05 (the ten RF fixes and RC-73 break tests or proofs on their branch, and RC-57 does not hold without RC-73). |
+| P2 Checker | Every open false-statement row closed or re-tested and marked, the gate green, Mathlib PASSED | **Partly met**. The gate is green and Mathlib PASSED (final checks). (a) to (e) are done, with fixtures, and the fuzzer had a clean hour. Of the eight rows, E291 is cured, C104 narrowed, and C93, C116 and E280 re-tested and marked open by tests. C117 is re-tested: the two roads its test takes no longer show the fault, and the row stays open for the two it does not. C125 and E273 are open with no test, each after a fix was tried and dropped. Blocker: TOOL-06 (a fix for C125 broke five tests; E273, C117's other roads and C116's class need design work). |
+| P3 Front end | The list updated, tests pass, bootstrap still byte-identical | **Partly met**. The list in `THREAT_MODEL_DETAILS.md` is updated and stages 4 and 5 are equal. All 4,117 tests pass in one run with no cached results. 5,000 generated programs were run against rustc, and all 31 differences are one known bug (RF-40). Nine entries are fixed with a regression test each (RF-51, -56, -67, -68, -69, RC-58, -59, -71, -72). Every other front-end bug is still open. Blocker: TOOL-05 (the ten RF fixes and RC-73 break tests or proofs on their branch, and RC-57 does not hold without RC-73). |
 | P4 Guarantees | Recheck passes on `verified`, the example proves | **Passed**. `KERNEL=both ci/recheck.sh` passed in 314m, and the stack-bounds example proves. `.debug_frame` is written and wired into `ci/release.sh` (`RECHECK=1`). RELRO and line tables are not done. Blocker: TOOL-04. |
 | P5 Model | The comparison and both examples pass | **Passed**. The models agree on 1,121 samples, and `nginx` and `linux` print the expected output. |
 | P6 Product | `bazel test` passes on the touched crates | **Passed**. The proofs pass (307 of 307), the tutorial's tests pass (8 of 8), and every command in `TUTORIAL.md` ran as shown. Ten methods got proved contracts, and a test checks that a false claim about each is refused. |
