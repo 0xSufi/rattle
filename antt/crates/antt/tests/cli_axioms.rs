@@ -808,3 +808,36 @@ fn what_is_no_outside_dependency() {
     std::fs::rename(work.0.join("project/low"), work.0.join("low")).expect("moved");
     assert_eq!((bare("../low"), bare("app/in")), (Some(0), Some(1)));
 }
+
+/// Row C104. A check of a folder below the source root lists the axioms of a module of its own library that a text in the folder passes on whole, also through another that does;
+/// not those of a module that the folder only imports.
+#[test]
+fn a_check_of_a_folder_lists_the_axioms_of_a_module_that_it_passes_on_whole() {
+    let work = Work::new("passed-on-whole");
+    work.write(&[
+        ("l/antt-project.json", r#"{"name": "l"}"#),
+        ("l/src/Lib.antt", "pub mod A\npub mod Via\npub mod F\n"),
+        (
+            "l/src/A.antt",
+            "axiom pub ax : ⊥\n\npub boom : ⊥\nboom = ax\n\nabbrev pub U : Type 0\nU = Unit {0}\n",
+        ),
+        ("l/src/Via.antt", "pub use l.A\n"),
+        ("l/src/F.antt", "pub mod G\n"),
+    ]);
+    for (line, status, refused) in [
+        ("pub use l.A", 1, 1),
+        ("pub use l.Via", 1, 1),
+        ("pub from l.A use boom", 1, 1),
+        ("pub from l.A use U", 0, 0),
+        ("use l.A\n\npub x : A.U\nx = tt", 0, 0),
+    ] {
+        work.write(&[("l/src/F/G.antt", &format!("{line}\n"))]);
+        let out = work.antt(&["check", "l/src/F"]);
+        let found = (out.status.code(), refusals(&out).len());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(found, (Some(status), refused), "{line}: {said}");
+    }
+    work.write(&[("l/src/F/G.antt", "pub use l.A\n")]);
+    let named = ["check", "--allow-axioms", "l.A.ax", "l/src/F"];
+    assert_eq!(work.antt(&named).status.code(), Some(0));
+}

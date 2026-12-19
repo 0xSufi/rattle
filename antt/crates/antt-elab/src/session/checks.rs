@@ -767,6 +767,10 @@ pub fn check_project_below(
                         }
                     }
                 }
+                if folder.is_some() && opts.carry.is_none() {
+                    let more = passed_on_whole(&roots, library, &mut resolve, opts.limits.stack);
+                    roots.extend(more);
+                }
                 parts.push(LibraryPart {
                     library,
                     unusable,
@@ -883,6 +887,31 @@ fn check_library_on(
     }
     checked.unusable = unusable;
     Ok(checked)
+}
+
+/// The modules of the library `library` that the modules `roots` pass on whole, also through one another, and that are none of `roots`. A check of a folder asks for them too:
+/// no module of the folder rests on an axiom that such a module declares, but the folder hands it on, so the check lists it. (A check of the source root asks for every module.)
+fn passed_on_whole(
+    roots: &[String],
+    library: usize,
+    resolve: &mut ProjectModules,
+    stack: antt_terms::StackBudget,
+) -> Vec<String> {
+    let mut tree = tree::Tree::new(stack);
+    let mut met = std::collections::BTreeSet::from_iter(roots.iter().cloned());
+    let (mut todo, mut more) = (roots.to_vec(), Vec::new());
+    while let Some(name) = todo.pop() {
+        for it in tree.passed_on_by(&name, resolve) {
+            if !is_builtin_module(&it)
+                && resolve.module(&it).library == library
+                && met.insert(it.clone())
+            {
+                todo.push(it.clone());
+                more.push(it);
+            }
+        }
+    }
+    more
 }
 
 /// The files under a library's `src/` that are no module, each with why.
