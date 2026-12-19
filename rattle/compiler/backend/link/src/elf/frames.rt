@@ -1,0 +1,354 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The section `.debug_frame`, by which debuggers and profilers find a function's caller.
+//!
+//! It isn't loaded, and no theorem covers it. Each function that it describes has an entry, with
+//! the rules for each part of its code: where its frame ends, and where it saved its caller's
+//! registers. The rules are read off the code, whose first and last instructions have a known form
+//! for each maker. Code whose maker is unknown, or that begins otherwise, has no entry.
+//!
+//! Two places have a wrong rule. A function that ends in a jump to a trap may have undone part of
+//! its frame by then, and a trap that was jumped to has no return address of its own.
+
+ghost { from Rattle.link.specs.Internal.Layout use IsAt };
+ghost { from RattleLemmas.Quantifiers use All };
+
+use super::format::{put_u32s, put_u64s};
+use crate::Rope;
+use crate::layout::{Layout, Placed};
+use object::{Code, Contents, Maker, Runtime, Symbol};
+use pool::Pool;
+
+// Instructions of DWARF. The first three have an operand in their low six bits.
+const ADVANCE: u8 = 0x40;
+
+const OFFSET: u8 = 0x80;
+
+const RESTORE: u8 = 0xC0;
+
+const ADVANCE_ONE: u8 = 0x02;
+
+const ADVANCE_FOUR: u8 = 0x04;
+
+const UNDEFINED: u8 = 0x07;
+
+const REMEMBER_STATE: u8 = 0x0A;
+
+const RESTORE_STATE: u8 = 0x0B;
+
+const DEF_CFA: u8 = 0x0C;
+
+const DEF_CFA_OFFSET: u8 = 0x0E;
+
+// DWARF's numbers for the registers.
+const RBX: u8 = 3;
+
+const RBP: u8 = 6;
+
+const RSP: u8 = 7;
+
+const R12: u8 = 12;
+
+const R13: u8 = 13;
+
+const RETURN_ADDRESS: u8 = 16;
+
+/// What all functions share: at first the frame ends 8 bytes above `rsp`, below which is the return
+/// address. Offsets count words down from there.
+const COMMON_ENTRY: [u8; 24] = [
+    20, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 3, 0, 1, 0x78, 16, DEF_CFA, RSP, 8, 0x90, 1, 0, 0, 0, 0,
+    0, 0,
+];
+
+/// `mov [rsp - 8], rbp` and `lea rbp, [rsp - 8]`
+const BASELINE_START: [u8; 10] = [0x48, 0x89, 0x6C, 0x24, 0xF8, 0x48, 0x8D, 0x6C, 0x24, 0xF8];
+
+/// `lea rsp, [rbp + 8]`, `mov rbp, [rbp]` and `ret`
+const BASELINE_END: [u8; 9] = [0x48, 0x8D, 0x65, 0x08, 0x48, 0x8B, 0x6D, 0x00, RET];
+
+const RET: u8 = 0xC3;
+
+/// Offsets in the section have 32 bits.
+const MAX_BYTES: usize = 0xFFFF_FFFF;
+
+/// A register that the quick generator may save, with the instructions that do and undo it.
+#[derive(Clone, Copy)]
+struct Saved {
+    push: &'static [u8],
+    pop: &'static [u8],
+    register: u8,
+}
+
+/// The instructions before a return, and which rules hold after some of them.
+#[derive(Drop)]
+struct End {
+    code: Vec<u8>,
+    rules: Vec<(usize, Vec<u8>)>,
+}
+
+/// The instructions of an entry, which have got to this offset in the code.
+#[derive(Drop)]
+struct Rules {
+    bytes: Vec<u8>,
+    at: usize,
+}
+
+/// The section's bytes, or none if it would be too long.
+#[partial]
+pub fn section(pieces: &[&[Placed<'_>]], layout: &Layout<'_>, pool: &Pool) -> Rope
+    requires { All (λ piece. All (IsAt layout.now) piece.now) pieces.now }
+    ensures { length result < 2 ^ 32 }
+{
+    let entries = pool.map(
+        pieces,
+        |piece: &&[Placed<'_>]| -> Vec<u8>
+            requires { All (IsAt layout.now) piece.now.now }
+        { entries_of(*piece, layout) },
+    );
+
+    let mut section = Rope::new();
+    section.push(COMMON_ENTRY.to_vec());
+    for own in entries {
+        if own.len() > MAX_BYTES - section.len() {
+            return Rope::new();
+        }
+        section.push(own);
+    }
+    section
+}
+
+fn entries_of(piece: &[Placed<'_>], layout: &Layout<'_>) -> Vec<u8>
+    requires { All (IsAt layout.now) piece.now }
+{
+    let mut out = Vec::new();
+    for &item in piece {
+        if let Contents::Code(code) = item.definition.contents() {
+            let address = layout.site(item).address;
+            if let Some(rules) = rules_of(item.definition.symbol(), code) {
+                write_entry(&mut out, address, code.bytes().len() as u64, rules);
+            }
+        }
+    }
+    out
+}
+
+fn write_entry(out: &mut Vec<u8>, address: u64, size: u64, mut rules: Vec<u8>) {
+    // With the 24 bytes before them, they end at a multiple of 8.
+    let padding = rules.len().wrapping_neg() % 8;
+    rules.append(&mut vec![0; padding]);
+
+    let Ok(len) = u32::try_from(rules.len().saturating_add(20)) else {
+        return;
+    };
+    put_u32s(out, &[len, 0]); // The common entry is at 0.
+    put_u64s(out, &[address, size]);
+    out.append(&mut rules);
+}
+
+/// Gives `None` if the code's frame is unknown.
+fn rules_of(symbol: Symbol, code: &Code) -> Option<Vec<u8>> {
+    match symbol {
+        // Nothing called it.
+        Symbol::Runtime(Runtime::Start) => return Some(vec![UNDEFINED, RETURN_ADDRESS]),
+        Symbol::Runtime(Runtime::Panic | Runtime::Overflow) => return Some(Vec::new()),
+        _ => {}
+    }
+    match code.maker() {
+        Maker::Other => None,
+        Maker::Baseline => of_baseline(code.bytes()),
+        Maker::Quick => Some(of_quick(code.bytes())),
+    }
+}
+
+/// The frame ends 16 bytes above `rbp`, which stays where it is.
+fn of_baseline(code: &[u8]) -> Option<Vec<u8>> {
+    if !has_at(code, 0, &BASELINE_START) {
+        return None;
+    }
+
+    let mut rules = Rules::new();
+    rules.add(5, &[OFFSET | RBP, 2]);
+    rules.add(10, &[DEF_CFA, RBP, 16]);
+    let end = End {
+        code: BASELINE_END.to_vec(),
+        rules: vec![(8, vec![DEF_CFA, RSP, 8, RESTORE | RBP])],
+    };
+    rules.add_ends(code, &end);
+    Some(rules.bytes)
+}
+
+/// `rsp` moves only at the start and before a return.
+fn of_quick(code: &[u8]) -> Vec<u8> {
+    let mut rules = Rules::new();
+    let (mut at, mut size) = (0usize, 8u32);
+    let mut pushed = Vec::new();
+    for it in saved() {
+        if has_at(code, at, it.push) {
+            at = at.saturating_add(it.push.len());
+            size = size.saturating_add(8);
+            let mut rule = ends_above(size);
+            rule.extend_from_slice(&[OFFSET | it.register, (size / 8).min(127) as u8]);
+            rules.add(at, &rule);
+            pushed.push(it);
+        }
+    }
+
+    let mut end = End {
+        code: Vec::new(),
+        rules: Vec::new(),
+    };
+    if let Some((len, taken)) = frame_at(code, at) {
+        rules.add(
+            at.saturating_add(len),
+            &ends_above(size.saturating_add(taken)),
+        );
+        end.code = giving_back(taken);
+        end.rules.push((end.code.len(), ends_above(size)));
+    }
+    for it in pushed.iter().rev() {
+        end.code.extend_from_slice(it.pop);
+        size = size.saturating_sub(8);
+        let mut rule = ends_above(size);
+        rule.push(RESTORE | it.register);
+        end.rules.push((end.code.len(), rule));
+    }
+    end.code.push(RET);
+
+    rules.add_ends(code, &end);
+    rules.bytes
+}
+
+/// In the order in which they are pushed.
+fn saved() -> [Saved; 4] {
+    [
+        Saved {
+            push: b"\x53",
+            pop: b"\x5B",
+            register: RBX,
+        },
+        Saved {
+            push: b"\x55",
+            pop: b"\x5D",
+            register: RBP,
+        },
+        Saved {
+            push: b"\x41\x54",
+            pop: b"\x41\x5C",
+            register: R12,
+        },
+        Saved {
+            push: b"\x41\x55",
+            pop: b"\x41\x5D",
+            register: R13,
+        },
+    ]
+}
+
+/// The length of the instructions here that lower `rsp`, and by how much they do.
+fn frame_at(code: &[u8], at: usize) -> Option<(usize, u32)> {
+    // sub rsp, imm8
+    if has_at(code, at, &[0x48, 0x83, 0xEC]) {
+        return Some((4, *code.get(at.checked_add(3)?)? as u32));
+    }
+    // sub rsp, imm32
+    if has_at(code, at, &[0x48, 0x81, 0xEC]) {
+        return Some((7, number_at(code, at.checked_add(3)?)?));
+    }
+    // lea rax, [rsp - size]; cmp rax, r15; jl _overflow; sub rsp, size
+    if has_at(code, at, &[0x48, 0x8D, 0x84, 0x24])
+        && has_at(code, at.checked_add(8)?, &[0x4C, 0x39, 0xF8, 0x0F, 0x8C])
+        && has_at(code, at.checked_add(17)?, &[0x48, 0x81, 0xEC])
+    {
+        return Some((24, number_at(code, at.checked_add(20)?)?));
+    }
+    None
+}
+
+/// `add rsp, size`
+fn giving_back(size: u32) -> Vec<u8> {
+    if size < 128 {
+        return vec![0x48, 0x83, 0xC4, size as u8];
+    }
+    let mut code = vec![0x48, 0x81, 0xC4];
+    put_u32s(&mut code, &[size]);
+    code
+}
+
+/// The rule that the frame ends this many bytes above `rsp`.
+fn ends_above(size: u32) -> Vec<u8> {
+    let mut rule = vec![DEF_CFA_OFFSET];
+    let mut rest = size;
+    while rest >= 128 {
+        rule.push(0x80 | (rest % 128) as u8);
+        rest /= 128;
+    }
+    rule.push(rest as u8);
+    rule
+}
+
+fn has_at(code: &[u8], at: usize, part: &[u8]) -> bool {
+    let Some(end) = at.checked_add(part.len()) else {
+        return false;
+    };
+    match code.get(at..end) {
+        Some(own) => own == part,
+        None => false,
+    }
+}
+
+fn number_at(code: &[u8], at: usize) -> Option<u32> {
+    let [a, b, c, d] = code.get(at..at.checked_add(4)?)? else {
+        return None;
+    };
+    Some(u32::from_le_bytes([*a, *b, *c, *d]))
+}
+
+impl Rules {
+    fn new() -> Self {
+        Rules {
+            bytes: Vec::new(),
+            at: 0,
+        }
+    }
+
+    /// These hold from this offset on.
+    fn add(&mut self, at: usize, rules: &[u8]) {
+        let distance = at.saturating_sub(self.at);
+        if distance < 64 {
+            self.bytes.push(ADVANCE | distance as u8);
+        } else if distance < 256 {
+            self.bytes.extend_from_slice(&[ADVANCE_ONE, distance as u8]);
+        } else {
+            self.bytes.push(ADVANCE_FOUR);
+            put_u32s(&mut self.bytes, &[distance.min(MAX_BYTES) as u32]);
+        }
+        self.bytes.extend_from_slice(rules);
+        self.at = at;
+    }
+
+    /// The rules of the body hold again after each return.
+    fn add_ends(&mut self, code: &[u8], end: &End) {
+        if end.rules.is_empty() {
+            return;
+        }
+        for (position, byte) in code.iter().enumerate() {
+            if *byte != RET {
+                continue;
+            }
+            let after = position.saturating_add(1);
+            let start = after.saturating_sub(end.code.len());
+            if start < self.at || !has_at(code, start, &end.code) {
+                continue;
+            }
+
+            self.bytes.push(REMEMBER_STATE);
+            for (offset, rules) in &end.rules {
+                self.add(start.saturating_add(*offset), rules);
+            }
+            if after < code.len() {
+                self.add(after, &[RESTORE_STATE]);
+            }
+        }
+    }
+}

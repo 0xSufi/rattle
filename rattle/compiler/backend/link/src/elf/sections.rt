@@ -22,13 +22,24 @@ const DYNSTR_INDEX: u16 = 5;
 
 const STRTAB_INDEX: u16 = 14;
 
-pub const SHSTRTAB_INDEX: u16 = 15;
+const FRAMES_INDEX: u16 = 15;
 
-pub const SECTION_COUNT: u16 = 16;
+pub const SHSTRTAB_INDEX: u16 = 16;
+
+pub const SECTION_COUNT: u16 = 17;
+
+/// In a section's header.
+const SIZE_OFFSET: u64 = 32;
 
 /// Our own sections follow `.dynstr`, in order.
 pub fn index_of(section: Section) -> u16 {
     DYNSTR_INDEX + 1 + section as u8 as u16
+}
+
+/// Where an executable of this length has the size of its section `.debug_frame`.
+pub fn frames_size_offset(len: u64) -> u64 {
+    let headers = (SECTION_COUNT - FRAMES_INDEX) as u64 * SECTION_BYTES;
+    len.wrapping_sub(headers).wrapping_add(SIZE_OFFSET)
 }
 
 /// Every section. The last one holds their names, and starts out empty.
@@ -40,7 +51,8 @@ fn sections(sizes: &Sizes, symbols: &SymbolTable) -> [Header; SECTION_COUNT as u
     // In the file, the symbols begin where the zeros do in memory.
     let symtab = sizes.start(Section::Bss);
     let strtab = symtab + symbols.entries.len() as u64;
-    let shstrtab = strtab + symbols.names.len() as u64;
+    let frames = strtab + symbols.names.len() as u64;
+    let shstrtab = frames + symbols.frames.len() as u64;
 
     [
         Header::new("", SHT_NULL, 0, 0),
@@ -73,7 +85,8 @@ fn sections(sizes: &Sizes, symbols: &SymbolTable) -> [Header; SECTION_COUNT as u
         Header::new(".symtab", SHT_SYMTAB, 0, 8)
             .with_entries(SYMBOL_BYTES, STRTAB_INDEX)
             .between(symtab, strtab),
-        Header::new(".strtab", SHT_STRTAB, 0, 1).between(strtab, shstrtab),
+        Header::new(".strtab", SHT_STRTAB, 0, 1).between(strtab, frames),
+        Header::new(".debug_frame", SHT_PROGBITS, 0, 1).between(frames, shstrtab),
         Header::new(".shstrtab", SHT_STRTAB, 0, 1).between(shstrtab, shstrtab),
     ]
 }

@@ -54,7 +54,7 @@ use base::ItemId;
 use layout::Layouts;
 use limits::{MAX_OFFSET, MAX_TERMS};
 use mir::{Function, TermIndex};
-use object::{Code, Runtime, Symbol};
+use object::{Code, Maker, Runtime, Symbol};
 use recipes::format::{ARGUMENTS, HEAD, SIZE};
 
 const DESCRIPTOR: Address = Address {
@@ -184,7 +184,7 @@ fn assemble(
         homes,
         scopes,
     });
-    Ok(code)
+    Ok(code.made_by(Maker::Baseline))
 }
 
 fn frame_word(index: usize) -> Address

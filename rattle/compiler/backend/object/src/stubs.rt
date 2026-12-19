@@ -79,7 +79,7 @@ fn extended(code: &Code) -> Code
     }
 
     to_stubs.append(&mut in_stubs);
-    Code::new(bytes, to_stubs)
+    Code::new(bytes, to_stubs).made_by(code.maker())
 }
 
 fn to_stub(start: u32, relocation: &Relocation<Symbol>) -> Relocation<Symbol>

@@ -138,7 +138,8 @@ const SECTIONS: &str = "
 .bss.thread         8 3  17000  17000   1000 0 0 1000  0
 .symtab             2 0      0   5000     d8 e 1    8 18
 .strtab             3 0      0   50d8     3a 0 0    1  0
-.shstrtab           3 0      0   5112     88 0 0    1  0";
+.debug_frame        1 0      0   5112     38 0 0    1  0
+.shstrtab           3 0      0   514a     95 0 0    1  0";
 
 /// The columns are the type, flags, address, offset, size, link, info, alignment and entry size.
 #[test]

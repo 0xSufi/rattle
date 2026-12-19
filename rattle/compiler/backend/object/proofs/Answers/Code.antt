@@ -76,6 +76,10 @@ pub code-impl-Encode-for-Code-decode-returns-in_err-relocations :
     goal.code-impl-Encode-for-Code-decode-returns-in_err-relocations-goal
 code-impl-Encode-for-Code-decode-returns-in_err-relocations known = grind formats
 
+pub code-impl-Encode-for-Code-decode-returns-in_err-maker :
+    goal.code-impl-Encode-for-Code-decode-returns-in_err-maker-goal
+code-impl-Encode-for-Code-decode-returns-in_err-maker known = grind formats
+
 pub code-impl-Encode-for-Code-decode-returns : goal.code-impl-Encode-for-Code-decode-returns-goal
 code-impl-Encode-for-Code-decode-returns known = grind formats
 
@@ -83,5 +87,17 @@ pub code-impl-Encode-for-Code-encode-returns : goal.code-impl-Encode-for-Code-en
 code-impl-Encode-for-Code-encode-returns known =
     Writes-bind _ (rw known.bytes.ensures.value at known.write_bytes.ensures.value) (
       Writes-bind _ (rw known.relocations.ensures.value at known.write_list.ensures.value) (
-        rw (are_inside-true known.args.self.now.relocations _ known.relocations.ensures.are_inside)
-          (Writes-return _ refl refl)))
+        Writes-bind _ known.encode.ensures.value (
+          rw (are_inside-true known.args.self.now.relocations _
+                known.relocations.ensures.are_inside)
+            (Writes-return _ refl refl))))
+
+pub code-impl-Encode-for-Maker-decode-returns-in_err-decode :
+    goal.code-impl-Encode-for-Maker-decode-returns-in_err-decode-goal
+code-impl-Encode-for-Maker-decode-returns-in_err-decode known = grind formats
+
+pub code-impl-Encode-for-Maker-decode-returns : goal.code-impl-Encode-for-Maker-decode-returns-goal
+code-impl-Encode-for-Maker-decode-returns known = grind formats
+
+pub code-impl-Encode-for-Maker-encode-returns : goal.code-impl-Encode-for-Maker-encode-returns-goal
+code-impl-Encode-for-Maker-encode-returns known = grind formats

@@ -34,7 +34,7 @@ use assembler::Source::{Mem, Reg};
 use base::ItemId;
 use layout::Layouts;
 use mir::Function;
-use object::{Code, Symbol};
+use object::{Code, Maker, Symbol};
 
 const WORD_REGISTERS: u32 = 6;
 
@@ -86,7 +86,7 @@ pub fn thunk(
         homes,
         scopes,
     });
-    Some(code)
+    Some(code.made_by(Maker::Baseline))
 }
 
 fn write(

@@ -187,7 +187,8 @@ encode-impl-Encoder-finish-returns-clause-encodes known =
     let routed = rw known.len-2.ensures.value at known.find.ensures.value in
     let is_small = laid.is_small in
     let is_sized = rw count at known.size_jumps.ensures.value in
-    rw (known.new.ensures.value, bridge.appended known.extend_from_slice.ensures.value,
+    rw (known.made_by.ensures.value, known.new.ensures.value,
+        bridge.appended known.extend_from_slice.ensures.value,
         known.new-bytes.ensures.value, known.deref-3.ensures.value,
         known.relocations-relocations.ensures.value, known.weave.ensures.value,
         known.deref-2.ensures.value, count)
@@ -211,7 +212,8 @@ encode-impl-Encoder-finish-returns-clause-has_bytes known =
     let is_small = laid.is_small in
     let is_sized = rw count at known.size_jumps.ensures.value in
     let starts = routed.unsized 0 in
-    rw (known.new.ensures.value, bridge.appended known.extend_from_slice.ensures.value,
+    rw (known.made_by.ensures.value, known.new.ensures.value,
+        bridge.appended known.extend_from_slice.ensures.value,
         known.new-bytes.ensures.value, known.deref-3.ensures.value, known.weave.ensures.value,
         known.deref-2.ensures.value, count)
       (omega only (laid.size, finished_size _ _ _ _ _ starts ordered is_sized is_small))

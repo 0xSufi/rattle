@@ -45,5 +45,5 @@ No pass carries frames. The hooks show each version of a function, and the recor
 - **A frame is a guess.** On generated programs, about 97% of the instructions whose function is known get the right one. An instruction that stands for several functions' code goes to one of them.
 - **A timer's sample lands just after the slow instruction,** which may be in the next small function. Use a precise event, such as `cycles:pp`, where the machine has one.
 - **Only O3 is covered,** and a dev build's inlined code still goes to its caller.
-- **There are no source lines or unwind tables,** so a stack ends at the first call that wasn't inlined.
+- **There are no source lines, and O3's functions have no unwind tables,** so a stack ends at the first call that wasn't inlined.
 - **The recording compiler is unproved,** so take no verdict from it.

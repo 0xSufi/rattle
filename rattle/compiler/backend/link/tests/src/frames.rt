@@ -1,0 +1,130 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! The rules in `.debug_frame`, for code as each generator begins and ends it.
+
+use crate::programs::{define, link_on, object_of, symbol};
+use crate::reader::{number, range, section, section_header, section_name};
+use object::{Code, Contents, Field, Maker, Relocation};
+
+pub const FRAMES: usize = 15;
+
+const BASELINE: [u8; 20] = [
+    0x48, 0x89, 0x6C, 0x24, 0xF8, // mov [rsp - 8], rbp
+    0x48, 0x8D, 0x6C, 0x24, 0xF8, // lea rbp, [rsp - 8]
+    0x90, // nop
+    0x48, 0x8D, 0x65, 0x08, // lea rsp, [rbp + 8]
+    0x48, 0x8B, 0x6D, 0x00, // mov rbp, [rbp]
+    0xC3, // ret
+];
+
+fn link_code(maker: Maker, bytes: &[u8]) -> Vec<u8> {
+    let code = Code::new(bytes.to_vec(), Vec::new()).made_by(maker);
+    let object = object_of(vec![define("it", Contents::Code(code))]);
+    link_on(1, vec![object]).expect("the program links")
+}
+
+/// The rules of the code's entry. `_start` always has the last one, of 32 bytes.
+fn rules(maker: Maker, bytes: &[u8]) -> Option<Vec<u8>> {
+    let file = link_code(maker, bytes);
+    assert_eq!(section_name(&file, FRAMES), ".debug_frame");
+
+    let frames = section(&file, FRAMES);
+    assert_eq!(number(&frames, 0, 4), 20);
+    let own = range(&frames, 24, frames.len().saturating_sub(56));
+    if own.is_empty() {
+        return None;
+    }
+    assert_eq!(own.len() % 8, 0);
+    assert_eq!(number(&own, 0, 4).saturating_add(4), own.len());
+    assert_eq!(number(&own, 4, 4), 0);
+    assert_eq!(number(&own, 8, 8), number(&section_header(&file, 8), 16, 8));
+    assert_eq!(number(&own, 16, 8), bytes.len());
+    Some(range(&own, 24, own.len().saturating_sub(24)))
+}
+
+#[test]
+fn baseline_code_is_described() {
+    let expected = vec![
+        0x45, 0x86, 2, // After 5 bytes, rbp is two words down.
+        0x45, 0x0C, 6, 16, // After 10, the frame ends at rbp + 16.
+        0x0A, 0x49, 0x0C, 7, 8, 0xC6, // At the return, it ends at rsp + 8.
+        0, 0, 0,
+    ];
+    assert_eq!(rules(Maker::Baseline, &BASELINE), Some(expected));
+}
+
+#[test]
+fn the_body_goes_on_after_a_return() {
+    let mut bytes = BASELINE.to_vec();
+    bytes.push(0xCC);
+    let expected = vec![
+        0x45, 0x86, 2, 0x45, 0x0C, 6, 16, 0x0A, 0x49, 0x0C, 7, 8, 0xC6, 0x41, 0x0B, 0,
+    ];
+    assert_eq!(rules(Maker::Baseline, &bytes), Some(expected));
+}
+
+#[test]
+fn quick_code_is_described() {
+    let bytes = [
+        0x53, // push rbx
+        0x41, 0x54, // push r12
+        0x48, 0x83, 0xEC, 0x18, // sub rsp, 24
+        0x90, // nop
+        0x48, 0x83, 0xC4, 0x18, // add rsp, 24
+        0x41, 0x5C, // pop r12
+        0x5B, // pop rbx
+        0xC3, // ret
+    ];
+    let expected = vec![
+        0x41, 0x0E, 16, 0x83, 2, // push rbx
+        0x42, 0x0E, 24, 0x8C, 3, // push r12
+        0x44, 0x0E, 48, // sub
+        0x0A, 0x45, 0x0E, 24, // add
+        0x42, 0x0E, 16, 0xCC, // pop r12
+        0x41, 0x0E, 8, 0xC3, // pop rbx
+        0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert_eq!(rules(Maker::Quick, &bytes), Some(expected));
+}
+
+#[test]
+fn a_large_quick_frame_is_described() {
+    let bytes = [
+        0x48, 0x8D, 0x84, 0x24, 0xF8, 0xEF, 0xFF, 0xFF, // lea rax, [rsp - 4104]
+        0x4C, 0x39, 0xF8, // cmp rax, r15
+        0x0F, 0x8C, 0, 0, 0, 0, // jl
+        0x48, 0x81, 0xEC, 0x08, 0x10, 0, 0, // sub rsp, 4104
+        0x48, 0x81, 0xC4, 0x08, 0x10, 0, 0, // add rsp, 4104
+        0xC3, // ret
+    ];
+    let expected = vec![
+        0x58, 0x0E, 0x90, 0x20, // 4112 as two groups of seven bits
+        0x0A, 0x47, 0x0E, 8, // add
+    ];
+    assert_eq!(rules(Maker::Quick, &bytes), Some(expected));
+}
+
+#[test]
+fn code_without_a_frame_needs_no_rules() {
+    assert_eq!(rules(Maker::Quick, &[0x90, 0xC3]), Some(Vec::new()));
+}
+
+#[test]
+fn unknown_code_is_not_described() {
+    assert_eq!(rules(Maker::Other, &BASELINE), None);
+    let late = BASELINE.get(1..).expect("it is longer");
+    assert_eq!(rules(Maker::Baseline, late), None);
+}
+
+#[test]
+fn an_object_file_keeps_the_maker() {
+    for maker in [Maker::Other, Maker::Baseline, Maker::Quick] {
+        let relocation = Relocation::new(1, Field::Near, symbol("it"));
+        let code = Code::new(vec![0xE9, 0, 0, 0, 0], vec![relocation]).made_by(maker);
+
+        let bytes = encoding::to_bytes(&code);
+        let read: Code = encoding::from_bytes(bytes.as_slice()).expect("it can be read");
+        assert_eq!(read.maker() as u8, maker as u8);
+    }
+}

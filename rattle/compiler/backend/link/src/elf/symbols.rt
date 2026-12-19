@@ -18,7 +18,7 @@ ghost { from std.Bool use true };
 ghost { from std.List use map };
 
 use super::format::*;
-use super::sections;
+use super::{frames, sections};
 use crate::layout::{Layout, Placed};
 use crate::section::Section;
 use crate::{Error, Rope, contents};
@@ -29,12 +29,15 @@ use pool::Pool;
 /// A guess, which saves growing the list of names from nothing.
 const USUAL_NAME_BYTES: usize = 64;
 
-/// The sections `.symtab` and `.strtab`.
+/// The sections `.symtab`, `.strtab` and `.debug_frame`.
 #[derive(Drop)]
 pub struct SymbolTable {
     pub(super) entries: Rope,
     pub(super) names: Rope,
-    ghost fits: { (length entries < 2 ^ 45) × (length names < 2 ^ 32) },
+    pub(super) frames: Rope,
+    ghost fits: {
+        (length entries < 2 ^ 45) × (length names < 2 ^ 32) × (length frames < 2 ^ 32)
+    },
 }
 
 impl SymbolTable {
@@ -60,7 +63,12 @@ impl SymbolTable {
         let mut entries = Rope::new();
         entries.push(vec![0; SYMBOL_BYTES as usize]);
         entries.append(join_entries(&placed, layout, pool));
-        Ok(SymbolTable { entries, names })
+        let frames = frames::section(pieces, layout, pool);
+        Ok(SymbolTable {
+            entries,
+            names,
+            frames,
+        })
     }
 }
 

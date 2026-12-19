@@ -11,6 +11,8 @@ mod errors;
 #[cfg(test)]
 mod file;
 #[cfg(test)]
+mod frames;
+#[cfg(test)]
 mod objects;
 #[cfg(test)]
 mod programs;

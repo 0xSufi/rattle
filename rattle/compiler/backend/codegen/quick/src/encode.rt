@@ -31,7 +31,7 @@ pub mod words;
 use crate::table::Table;
 use flat_ir::*;
 use limits::MAX_OFFSET;
-use object::{Code, Field, Symbol};
+use object::{Code, Field, Maker, Symbol};
 use x64::Inst;
 use x64_encode::MAX_LENGTH;
 
@@ -378,7 +378,7 @@ impl Encoder {
 
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&self.whole);
-        Some(Code::new(bytes, relocations))
+        Some(Code::new(bytes, relocations).made_by(Maker::Quick))
     }
 }
 

@@ -43,3 +43,12 @@ pub record references-Declared : Type 0 where
 
 abbrev pub elf-format-IDENTIFICATION : List ℕ
 elf-format-IDENTIFICATION = [ 0x7f, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+
+abbrev pub elf-frames-COMMON_ENTRY : List ℕ
+elf-frames-COMMON_ENTRY = [ 20, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 3, 0, 1, 0x78, 16, 0x0c, 7, 8, 0x90, 1, 0, 0, 0, 0, 0, 0 ]
+
+abbrev pub elf-frames-BASELINE_START : List ℕ
+elf-frames-BASELINE_START = [ 0x48, 0x89, 0x6c, 0x24, 0xf8, 0x48, 0x8d, 0x6c, 0x24, 0xf8 ]
+
+abbrev pub elf-frames-BASELINE_END : List ℕ
+elf-frames-BASELINE_END = [ 0x48, 0x8d, 0x65, 0x08, 0x48, 0x8b, 0x6d, 0x00, 0xc3 ]

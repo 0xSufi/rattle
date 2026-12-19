@@ -16,6 +16,7 @@ allowances = [
   ("elf::build_id::compute", unrestricted),
   ("elf::build_id::hash_rope", unrestricted),
   ("elf::format::Segment::impl-Clone::clone", no_more),
+  ("elf::frames::section", unrestricted),
   ("elf::sections::Header::impl-Clone::clone", no_more),
   ("elf::sections::SectionTable::impl-Drop::drop", fallible_allocations),
   ("elf::symbols::SymbolTable::impl-Drop::drop", fallible_allocations),

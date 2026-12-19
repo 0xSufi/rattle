@@ -31,7 +31,7 @@ use base::ItemId;
 use layout::Layouts;
 use limits::MAX_OFFSET;
 use mir::{Body, Entry, Function, List, Place, Ty};
-use object::Code;
+use object::{Code, Maker};
 use recipes::Slots;
 
 #[derive(Drop)]
@@ -150,7 +150,10 @@ fn compile_with<'a>(
     let last = keep_buffers(codegen, body, scopes, scratch);
     let slots = with_scopes(last)?;
     check_slots(function, layouts, &slots, instantiates, has_steps)?;
-    Ok(Compiled { code, slots })
+    Ok(Compiled {
+        code: code.made_by(Maker::Baseline),
+        slots,
+    })
 }
 
 fn first_table(

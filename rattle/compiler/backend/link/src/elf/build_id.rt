@@ -12,7 +12,7 @@ use std::hash::{FoldHasher, Hasher};
 
 const PIECE_BYTES: usize = 32 << 10;
 
-/// A fast hash of what is loaded, and of the symbols. It isn't cryptographic.
+/// A fast hash of what is loaded, and of the symbols and frames. It isn't cryptographic.
 #[partial]
 pub fn compute(sizes: &Sizes, entry: u64, body: &Rope, symbols: &SymbolTable, pool: &Pool) -> u64 {
     let mut hasher = FoldHasher::default();
@@ -22,6 +22,7 @@ pub fn compute(sizes: &Sizes, entry: u64, body: &Rope, symbols: &SymbolTable, po
     hash_rope(&mut hasher, body, pool);
     hash_rope(&mut hasher, &symbols.entries, pool);
     hash_rope(&mut hasher, &symbols.names, pool);
+    hash_rope(&mut hasher, &symbols.frames, pool);
     hasher.finish()
 }
 
