@@ -2,3 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Each folder here is a program that the compiler builds. defs.bzl has the rules that test them.
+# `differential/` is the exception: its scripts need a rustc on the host, so they are run by hand and have no target.
