@@ -2566,3 +2566,83 @@ fn a_read_ahead_that_fails_is_made_again() {
     }
     LIB_NOW.set(LIB.to_string());
 }
+
+/// ROW C125 IS OPEN, AND THIS TEST HOLDS A FAULT, NOT A RULE. A step's folder that can't be written, so that its old parts can't be moved away as the check
+/// begins. The step is checked again after an edit, and accepted, and it leaves its folder in a state that no check over a writable folder leaves: the folder of records
+/// holds the new text's file, and the parts are still those of the old text. A check above would take the two for one state. A fix that refuses such a step was tried and
+/// dropped, since it also refused a check over a cache folder that can't be written, which existing tests require to warn and go on. Whoever mends this has to turn the
+/// claims round: the step is refused, or it leaves what a writable folder leaves.
+#[test]
+fn open_row_c125_a_step_whose_old_parts_cannot_be_moved_away_leaves_a_mix() {
+    use std::os::unix::fs::PermissionsExt;
+    type Files = Vec<(std::path::PathBuf, Vec<u8>)>;
+    let edited = format!("{BB}\nabbrev pub four : N\nfour = three\n");
+    // (the files of `Bb` before the edit and after it, and whether the check after it opened and accepted)
+    let story = |locked: bool| -> (Files, Files, bool, bool) {
+        let room = Room::new("open-c125");
+        let aa = || ("Aa", aa(AA_NAT));
+        let bb = |text: &str| ("Bb", vec![("Bb.Top", text.to_string())]);
+        step(&room, "Aa", &["Aa.Nat", "Aa.More"], vec![aa()], &[]);
+        let run = |text: &str| {
+            let handed = vec![aa(), bb(text)];
+            step_if_it_opens(&room, ("Bb", &["Bb.Top"]), handed, &["Aa"], true)
+        };
+        assert!(
+            run(BB).is_ok_and(|it| it.accepted()),
+            "PREMISE: the step passes"
+        );
+        let own = room.0.join("Bb");
+        let sorted = |mut f: Files| {
+            f.sort();
+            f
+        };
+        let before = sorted(files(&own));
+        let mode =
+            |bits| std::fs::set_permissions(&own, PermissionsExt::from_mode(bits)).expect("set");
+        if locked {
+            mode(0o555);
+            let moves = std::fs::rename(own.join("carried"), own.join("elsewhere")).is_ok();
+            assert!(
+                !moves,
+                "PREMISE: the parts can't be moved (is this run by root?)"
+            );
+        }
+        let ran = run(&edited);
+        mode(0o755);
+        let (opened, accepted) = (ran.is_ok(), ran.is_ok_and(|it| it.accepted()));
+        (before, sorted(files(&own)), opened, accepted)
+    };
+    let one = |f: &Files, name: &str| {
+        f.iter()
+            .find(|(p, _)| p.ends_with(name))
+            .map(|(_, b)| b.clone())
+            .expect(name)
+    };
+    let (open_before, open_after, _, _) = story(false);
+    assert_eq!(
+        story(false).1,
+        open_after,
+        "PREMISE: a check over a writable folder leaves the same files each time"
+    );
+    let (sum, records) = ("carried/sum", "records/Bb.Top.decls.oantt");
+    assert!(
+        one(&open_before, sum) != one(&open_after, sum),
+        "PREMISE: the edit moves the parts"
+    );
+    let (locked_before, locked_after, opened, accepted) = story(true);
+    assert!(opened && accepted, "the step is checked and accepted");
+    assert!(
+        locked_after != open_after,
+        "it leaves what no writable folder leaves"
+    );
+    assert_eq!(
+        one(&locked_after, sum),
+        one(&locked_before, sum),
+        "the parts are the old text's"
+    );
+    assert_eq!(
+        one(&locked_after, records),
+        one(&open_after, records),
+        "the records are the new text's"
+    );
+}

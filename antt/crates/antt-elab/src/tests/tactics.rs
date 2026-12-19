@@ -3690,6 +3690,87 @@ pub(super) mod of_a_plugin {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ROW E273, RE-TESTED. A host's term calls `first`, whose own set `Far.S.set` it has at most by a line of the library `Mid`. Where the host states the set's module, it is
+    /// served the set and accepted. Where it has the set only by `Mid`'s line, and that line leads to `Far` or is turned to `Oth`, the term is refused: so on these roads no
+    /// other term is accepted in silence. The row stays open for the road that this test does not take, mounts that are swapped.
+    #[test]
+    fn e273_a_hosts_call_with_its_set_only_by_another_librarys_line_is_refused() {
+        use crate::project::{Library, Project, Source};
+        use crate::session::entry::GuestUse;
+        let dir = std::env::temp_dir().join(format!("antt-open-e273-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let accepts = |line: &str, leaf: &'static str| {
+            let set = "abbrev pub U : Type 0\nU = Unit\n\npub ruleset set = (U)\n";
+            for (file, text) in [
+                ("top/Lib.antt", "ok : Fi.M.T\nok = tt\n"),
+                ("Far/Lib.antt", "pub mod S\n"),
+                ("Far/S.antt", set),
+                ("Oth/Lib.antt", "pub mod S\n"),
+                ("Oth/S.antt", set),
+                (
+                    "Mid/Lib.antt",
+                    &format!("{line}\n\nabbrev pub V : Type 0\nV = ⊥\n"),
+                ),
+            ] {
+                let file = dir.join(file);
+                std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+                std::fs::write(file, text).expect("written");
+            }
+            let library = |name: &str, deps: &[usize]| Library {
+                name: name.into(),
+                source: match name {
+                    "Fi" => Source::Plugin,
+                    _ => Source::Folder {
+                        src: dir.join(name),
+                    },
+                },
+                deps: deps.to_vec(),
+            };
+            let project = Project {
+                file: dir.join(crate::project::PROJECT_FILE),
+                libraries: vec![
+                    library("top", &[2]),
+                    library("Far", &[]),
+                    library("Fi", &[1, 3]),
+                    library("Mid", &[1, 4]),
+                    library("Oth", &[]),
+                ],
+                native_extensions: Vec::new(),
+                axioms: Vec::new(),
+                mounts: Vec::new(),
+                unread: Vec::new(),
+            };
+            antt_terms::with_large_stack(move |stack| {
+                let at = |it: &str| crate::span::Span::new(0, it.len());
+                let leaves = ["Fi.T.{first}", "Mid.{V}", leaf]
+                    .into_iter()
+                    .flat_map(|it| crate::plugin::use_tree_at(it, at(it), stack).expect("a tree"))
+                    .map(|it| GuestUse::new(it.path, it.rooted, it.brings));
+                let plugins = Plugins::new(vec![Arc::new(Fi(leaves.collect()))]);
+                let inner = Box::new(crate::session::ProjectModules::new(project, 0));
+                let mut resolve = WithPlugins::new(inner, plugins.expect("one plug-in"))
+                    .expect("its root is a library");
+                let opts = CheckOptions::on(stack);
+                let c = check_modules(&["top".into()], &mut resolve, opts).expect("it opens");
+                let said = |m: &crate::session::ModuleReport| format!("{:?}", m.stopped);
+                let words = c.modules.iter().map(said).collect::<String>();
+                (c.module("top").expect("reported").accepted(), words)
+            })
+        };
+        for (line, leaf, sound) in [
+            ("pub use Far.S", "Far.S", true),
+            ("pub use Oth.S", "Far.S", true),
+            ("pub use Far.S", "Mid.S.{U}", false),
+            ("pub use Oth.S", "Mid.S.{U}", false),
+            ("pub from Far.S use set", "Mid.{set}", false),
+            ("pub from Oth.S use set", "Mid.{set}", false),
+        ] {
+            let (accepted, words) = accepts(line, leaf);
+            assert_eq!(accepted, sound, "{line}, {leaf}: {words}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What a plug-in may not give: a name that its module has already, shapes that are ill made, a name twice, a name with an
     /// argument place.
     #[test]
