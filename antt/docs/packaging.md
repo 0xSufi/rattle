@@ -677,7 +677,7 @@ In the other two, three definitions' body hashes moved under the same print, the
 78 more items of those two files differ by order or by a table's index alone.
 
 **What the cache holds is admitted on trust**.
-A check either uses the cache, and then believes what it finds valid there, or runs under `--no-cache`, reads and writes nothing there, and elaborates and checks everything.
+A check either uses the cache, and then believes what it finds valid there, or runs with none — under `--no-cache`, or with `ANTT_CACHE_DIR` unset — reads and writes nothing there, and elaborates and checks everything.
 Forged or corrupted `oantt` files are not a concern.
 The flag `--no-recheck-cached` does not exist, under either spelling (the other is `--trust-cache-files`): to pass it is a usage error (exit 2).
 A measurement below that names the flag is of what every check with the cache does; what such a measurement calls "plain" is the cache on with the kernel checking every cached item again, a state AnTT does not have.
@@ -697,7 +697,7 @@ Cache files and `oantt` files are trusted (one could always sign them): maliciou
 What tells: the trust report is not clean.
 It lists or counts the items admitted on trust, `antt report` names each module whose file was loaded, and the run says which groups it installed from records.
 With a native extension enabled the report lists no native answers for what is loaded.
-Only a run that reads no saved bytes is safe: `antt check --no-cache`.
+Only a run that reads no saved bytes is safe: `antt check --no-cache`, or `antt check` with `ANTT_CACHE_DIR` unset.
 Signing is left to whoever wants it, and is not built.
 A wrong verdict from an honest cache is a bug.
 (Row 2.1 is of another kind: at the edge of the stack or of the term arena a check over an honest cache passes what `--no-cache` cannot get through. What passes there was checked by the run that filled the cache.)
@@ -774,7 +774,7 @@ Local file systems provide both, and so does NFS from version 3 (for the create:
 AnTT syncs neither the temporary nor its folder (`atomic_write.rs`; no crate of AnTT's calls `sync_all`, `sync_data` or `fsync`: read), so after a machine's crash a file that was renamed into place can be cut short or empty. Reading it then fails, at the latest at the module's own turn, where the whole file is held to its digest ("Head and rest", above), and the module is checked again.
 
 **Where.**
-`$ANTT_CACHE_DIR`, else `$XDG_CACHE_HOME/antt`, else `~/.cache/antt` — never the working copy (a variable set but empty or relative names no directory and the next is tried, with a note for `ANTT_CACHE_DIR`; a relative one would have resolved inside the working copy); in it `<library>.<module>.oantt`, one artifact per module, and its record pack at `records/<library>.<module>.decls.oantt` ("Names" above).
+`$ANTT_CACHE_DIR`; and for `antt lsp` and `antt interface` alone, where that is unset, `$XDG_CACHE_HOME/antt`, else `~/.cache/antt` — never the working copy (a variable set but empty or relative names no directory, with a note for `ANTT_CACHE_DIR`; a relative one would have resolved inside the working copy). A run that gives a verdict (`check`, `report`, `print`, `nf`, `type`, `info`, `tokens`) with `ANTT_CACHE_DIR` unset, empty or relative uses no cache, as under `--no-cache`: what a cache holds is trusted, so a verdict takes one only where it was named; in it `<library>.<module>.oantt`, one artifact per module, and its record pack at `records/<library>.<module>.decls.oantt` ("Names" above).
 A file is found by its module's name alone: a check finds what another wrote wherever the two found the module's source, so a second checkout, a moved tree and a copy of a library inside another project's tree are warm at once.
 Whether a file that is found is USED is "Loading"'s business: this build, this source text, these imports.
 The directory holds one file a module (two, where holes part the two kinds of run: "The second place"), so two trees whose texts of one module differ, checked in turn over one directory, each elaborate that module again, and with it each module above that read what differs or that the other tree's check rejected (from their records, which are kept by content, where those fit); give each its own `ANTT_CACHE_DIR` to keep both warm.
