@@ -153,7 +153,8 @@ fn each_file(
             bytes.clear();
             let got = ((&mut archive).take(size.next_multiple_of(2))).read_to_end(&mut bytes);
             got.map_err(|e| unread(at, e))?;
-            let member = bytes.get(..size as usize).ok_or_else(bad)?;
+            let size = usize::try_from(size).map_err(|_| bad())?;
+            let member = bytes.get(..size).ok_or_else(bad)?;
             // (a first member `//` holds long names, and `/N` is the name at its byte N)
             let short = header[..16].trim_ascii_end();
             // (under the BSD name `#1/N`, or another end of the header, ar reads other bytes as the file)

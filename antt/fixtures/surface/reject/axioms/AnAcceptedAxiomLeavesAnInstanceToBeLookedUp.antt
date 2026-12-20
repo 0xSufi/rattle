@@ -1,0 +1,23 @@
+-- expect: reject [AxiomNotAccepted] tagged
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- message: antt fills in an instance argument that is left out and looked up
+-- message: name the instance, `f ⦃x = e⦄`
+-- An axiom is accepted by its name, and what antt fills in can differ from one run to another, so a check accepts no axiom whose statement
+-- leaves a part to antt (docs/surface-syntax.md §2.2). The project file names `tagged`, whose statement leaves `tag_of`'s `⦃t⦄` to the look-up: another instance in scope, and
+-- the name would stand for another statement. The twin that is written out is in
+-- accept/axioms/AnAcceptedAxiomIsWrittenOutInFull.antt.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+record Tagged (A : Type 0) : Type 0 where
+  tag : ℕ
+
+abbrev tag_of : (A : Type 0) ⦃t : Tagged A⦄ → ℕ
+tag_of A ⦃t⦄ = t.tag
+
+instance abbrev nat : Tagged ℕ
+nat = record { tag = zero }
+
+axiom tagged : Id ℕ (tag_of ℕ) zero

@@ -179,7 +179,7 @@ impl Task {
         }
         // An instance variable that no text binds stands behind all that was bound before it. (The list is still the innermost first.)
         let unwritten = |l: &u32| self.entries[*l as usize].instance && !named[*l as usize];
-        let mut instances = (0..self.entries.len() as u32)
+        let mut instances = (0..u32::try_from(self.entries.len()).expect("a short list"))
             .rev()
             .filter(unwritten)
             .peekable();

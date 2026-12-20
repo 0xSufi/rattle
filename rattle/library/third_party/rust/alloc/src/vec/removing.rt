@@ -61,9 +61,21 @@ impl<T, A: Allocator> Vec<T, A> {
         T: Drop,
         K: PartialEq + Drop,
         F: FnMut(&mut T) -> K + Unconditional + Drop,
-        ensures { length self.new ≤ length self.old }
+        ensures shorter { length self.new ≤ length self.old }
+        ensures value {
+            (part : T → K)
+            → specs.lists.KeyedBy F-FnMut.post key_of part
+            → self.new ≡ specs.lists.dedup_onto (λ x latest. K-PartialEq.eq (part x) (part latest)) [] self.old
+        }
     {
-        self.dedup_by(|one: &mut T, other: &mut T| K::eq(&key_of(one), &key_of(other)));
+        self.dedup_by(|one: &mut T, other: &mut T| -> bool
+            ensures {
+                specs.lists.ComparesKeys F-FnMut.post K-PartialEq.eq key_of.old (one, other) result
+                  after.key_of.old
+            }
+        {
+            K::eq(&key_of(one), &key_of(other))
+        });
     }
 
     /// `is_same` takes an element, and then the latest that was kept.
@@ -71,10 +83,20 @@ impl<T, A: Allocator> Vec<T, A> {
     where
         T: Drop,
         F: FnMut(&mut T, &mut T) -> bool + Unconditional + Drop,
-        ensures { length self.new ≤ length self.old }
+        ensures shorter { length self.new ≤ length self.old }
+        ensures value {
+            (test : T → T → Bool)
+            → specs.lists.DecidedBy F-FnMut.post is_same test
+            → self.new ≡ specs.lists.dedup_onto test [] self.old
+        }
     {
         replace_with(self, |elements: Vec<T, A>| -> Vec<T, A>
-            ensures { length result ≤ length elements }
+            ensures shorter { length result ≤ length elements }
+            ensures value {
+                (test : T → T → Bool)
+                → specs.lists.DecidedBy F-FnMut.post is_same test
+                → result ≡ specs.lists.dedup_onto test [] elements
+            }
         {
             deduped_by(elements, is_same)
         });
@@ -158,7 +180,12 @@ fn deduped<T: PartialEq + Drop, A: Allocator>(elements: Vec<T, A>) -> Vec<T, A>
 fn deduped_by<T: Drop, A: Allocator, F>(elements: Vec<T, A>, mut is_same: F) -> Vec<T, A>
 where
     F: FnMut(&mut T, &mut T) -> bool + Unconditional + Drop,
-    ensures { length result ≤ length elements }
+    ensures shorter { length result ≤ length elements }
+    ensures value {
+        (test : T → T → Bool)
+        → specs.lists.DecidedBy F-FnMut.post is_same test
+        → result ≡ specs.lists.dedup_onto test [] elements
+    }
 {
     if elements.is_empty() {
         return elements;

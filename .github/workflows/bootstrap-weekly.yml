@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# The whole bootstrap from source, every week: AnTT builds a first compiler, which rebuilds itself
+# until two O3 builds match byte for byte. Four to six hours on 12 cores, with 32 GiB of memory.
+name: Bootstrap (weekly)
+on:
+  schedule:
+    - cron: "41 3 * * 6"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: [self-hosted, linux, x64, rattle-large]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap
+        run: ci/bootstrap.sh
+      - name: Record the checksum
+        run: cd rattle/build && sha256sum rattle > rattle.sha256 && cat rattle.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rattle-compiler
+          path: |
+            rattle/build/rattle
+            rattle/build/rattle.sha256
+          retention-days: 30

@@ -808,3 +808,85 @@ fn what_is_no_outside_dependency() {
     std::fs::rename(work.0.join("project/low"), work.0.join("low")).expect("moved");
     assert_eq!((bare("../low"), bare("app/in")), (Some(0), Some(1)));
 }
+
+/// Row C104. A check of a folder below the source root lists the axioms of a module of its own library that a text in the folder passes on whole, also through another that does;
+/// not those of a module that the folder only imports.
+#[test]
+fn a_check_of_a_folder_lists_the_axioms_of_a_module_that_it_passes_on_whole() {
+    let work = Work::new("passed-on-whole");
+    work.write(&[
+        ("l/antt-project.json", r#"{"name": "l"}"#),
+        ("l/src/Lib.antt", "pub mod A\npub mod Via\npub mod F\n"),
+        (
+            "l/src/A.antt",
+            "axiom pub ax : ⊥\n\npub boom : ⊥\nboom = ax\n\nabbrev pub U : Type 0\nU = Unit {0}\n",
+        ),
+        ("l/src/Via.antt", "pub use l.A\n"),
+        ("l/src/F.antt", "pub mod G\n"),
+    ]);
+    for (line, status, refused) in [
+        ("pub use l.A", 1, 1),
+        ("pub use l.Via", 1, 1),
+        ("pub from l.A use boom", 1, 1),
+        ("pub from l.A use U", 0, 0),
+        ("use l.A\n\npub x : A.U\nx = tt", 0, 0),
+    ] {
+        work.write(&[("l/src/F/G.antt", &format!("{line}\n"))]);
+        let out = work.antt(&["check", "l/src/F"]);
+        let found = (out.status.code(), refusals(&out).len());
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(found, (Some(status), refused), "{line}: {said}");
+    }
+    work.write(&[("l/src/F/G.antt", "pub use l.A\n")]);
+    let named = ["check", "--allow-axioms", "l.A.ax", "l/src/F"];
+    assert_eq!(work.antt(&named).status.code(), Some(0));
+}
+
+/// ROW E280 IS OPEN, AND THIS TEST HOLDS A FAULT, NOT A RULE. A record may not name itself in its own fields, and `A ⊗ B !` there is refused (the control). Where shorter
+/// operators can read the same signs, the text is read by them in silence, though a line below the same signs mean the record: the field is ⊥, and ⊥ is accepted.
+/// It should be refused or told. Whoever mends this has to turn the claim round, and must not refuse a notation that is defined from its own signs.
+#[test]
+fn open_row_e280_a_hidden_operator_is_read_by_shorter_ones_in_silence() {
+    let work = Work::new("open-e280");
+    let project = r#"{"name": "p", "axioms": ["p.ax"]}"#;
+    let shorter = "infixl 20 ◌⊗◌\nabbrev ◌⊗◌ : Type 0 → Type 0 → Type 0\nA ⊗ B = ⊥\n\ninfixl 30 ◌!\nabbrev ◌! : Type 0 → Type 0\nA ! = A\n\n";
+    let check = |shorter: &str, last: &str| {
+        let text = format!(
+            "abbrev U : Type 0\nU = Unit {{0}}\n\n{shorter}infixl 20 ◌⊗◌!\nrecord ◌⊗◌! (A B : Type 0) : Type 0 where\n  f : A ⊗ B !\n\naxiom ax : U ⊗ U !\n{last}"
+        );
+        work.write(&[("p/antt-project.json", project), ("p/src/Lib.antt", &text)]);
+        work.antt(&["check", "--no-cache", "p/src"])
+    };
+    let control = check("", "");
+    let said = [&control.stdout[..], &control.stderr].concat();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let refused = control.status.code() == Some(1) && said.contains("is not in scope in its own");
+    assert!(refused, "{said}");
+    // THE FAULT
+    let out = check(shorter, "\nboom : ⊥\nboom = ax.f\n");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+}
+
+/// ROW C116 IS OPEN, AND THIS TEST HOLDS A FAULT, NOT A RULE. The axiom's statement is the name `S` alone, and what `S` says hangs on an instance that antt looks up beneath it. An
+/// axiom is accepted by its name, so what antt fills in should be refused, or told beside the name: it can differ from run to run. Today not a word is said.
+#[test]
+fn open_row_c116_what_antt_fills_in_beneath_an_accepted_axiom_is_not_told() {
+    let work = Work::new("open-c116");
+    let text = "data B : Type 0 where\n  yes : B\n  no : B\n\nabbrev Holds : B → Type 0\nHolds yes = Unit {0}\nHolds no = ⊥\n\nrecord Has : Type 0 where\n  val : B\n\ninstance abbrev has : Has\nhas = record { val = no }\n\nabbrev get : ⦃h : Has⦄ → B\nget ⦃h⦄ = h.val\n\nabbrev S : Type 0\nS = Holds get\n\naxiom ax : S\n\nboom : ⊥\nboom = ax\n";
+    work.write(&[
+        (
+            "p/antt-project.json",
+            r#"{"name": "p", "axioms": ["p.ax"]}"#,
+        ),
+        ("p/src/Lib.antt", text),
+    ]);
+    let out = work.antt(&["check", "--no-cache", "p/src"]);
+    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    // THE FAULT
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(
+        !said.contains("note: ") && !said.contains("instance"),
+        "{said}"
+    );
+}

@@ -4,7 +4,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.elements.crate.needs {𝓁} as needs
-from native.Bool use eqb
+from Prim.Native.Nat use ◌/◌
+from native.Bool use eqb, leb, ltb
 from native.List use drop_of_length-le, set_of_length-le, take-append-drop, take_of_length-le
 from std.Bool use true
 from std.Path use refl, ◌≡◌
@@ -30,6 +31,25 @@ moves-is_rising-returns known =
     let in_order = λ (e : known.is_sorted.result ≡ true).
         known.is_sorted.ensures.value.0 e 0 known.args.low known.args.high omega refl refl in
     grind in_order
+
+pub slices-is_falling-returns : needs.slices-is_falling-returns-goal
+slices-is_falling-returns known =
+    known.is_sorted_by.ensures.value (λ x y. leb y x) λ _ _ _ _ _ gives. gives.lower
+
+pub slices-has_rising_halves-returns : needs.slices-has_rising_halves-returns-goal
+slices-has_rising_halves-returns known =
+    let decides = known.is_sorted_by_key.ensures.value (λ x. x / 2) λ _ _ _ _ _ gives. gives.lower in
+    let in_order = λ (e : known.is_sorted_by_key.result ≡ true).
+        decides.0 e 0 known.args.low known.args.high omega refl refl in
+    grind in_order
+
+pub vectors-without_dips-returns : needs.vectors-without_dips-returns-goal
+vectors-without_dips-returns known =
+    grind (known.dedup_by.ensures.value ltb λ _ _ _ _ _ gives. gives.lower)
+
+pub vectors-without_equal_halves-returns : needs.vectors-without_equal_halves-returns-goal
+vectors-without_equal_halves-returns known =
+    grind (known.dedup_by_key.ensures.value (λ x. x / 2) λ _ _ _ _ _ gives. gives.lower)
 
 pub vectors-pops_zero-returns : needs.vectors-pops_zero-returns-goal
 vectors-pops_zero-returns known =

@@ -1,0 +1,2 @@
+# `leaves` requires a depth of at most 5, and each call has one less. So it is there for 5 down to 0.
+6 stack_bound::leaves

@@ -40,10 +40,10 @@ impl Bytes for u64 {
     fn put(&self, w: &mut Vec<u8>) {
         let mut n = *self;
         while n >= 0x80 {
-            w.push(n as u8 | 0x80);
+            w.push(n.to_le_bytes()[0] | 0x80);
             n >>= 7;
         }
-        w.push(n as u8)
+        w.push(n.to_le_bytes()[0])
     }
     fn take(r: &mut &[u8]) -> Option<u64> {
         let (mut n, mut shift) = (0u64, 0u32);

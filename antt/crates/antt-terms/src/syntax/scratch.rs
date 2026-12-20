@@ -217,7 +217,9 @@ impl<T> Tab<T> {
         let (next, end) = (first + self.issued.get(), first + self.room.get());
         let back = next == end || ids.compare_exchange(end, next, order, order).is_ok();
         if back {
-            (self.drew).set(self.drew.get().min(rows.len() as u32));
+            // (a table whose rows 32 bits cannot count has drawn more than any extent holds)
+            let drew = self.drew.get();
+            (self.drew).set(u32::try_from(rows.len()).map_or(drew, |rows| drew.min(rows)));
         }
         rows.clear();
         if rows.capacity() > KEPT_CAPACITY {

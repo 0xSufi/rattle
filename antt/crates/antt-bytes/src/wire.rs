@@ -34,10 +34,10 @@ pub mod part {
 pub fn put(out: &mut Vec<u8>, n: impl Into<u128>) {
     let mut n = n.into();
     while n >= 0x80 {
-        out.push(n as u8 | 0x80);
+        out.push(n.to_le_bytes()[0] | 0x80);
         n >>= 7;
     }
-    out.push(n as u8);
+    out.push(n.to_le_bytes()[0]);
 }
 
 /// The bytes of a frame that are still to be read. `None`: they are not what was to come.
@@ -148,4 +148,34 @@ pub fn skim(
         bound(None);
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bytes, put};
+
+    /// Each byte is the low seven bits of what is left, whatever stands above them; a reader that asks for fewer bits than the number has
+    /// gets nothing, and never its low bits.
+    #[test]
+    fn a_number_is_written_seven_bits_to_a_byte_and_read_back_whole_or_not_at_all() {
+        for n in [
+            0u128,
+            0x7f,
+            0x80,
+            u128::from(u32::MAX),
+            u128::from(u32::MAX) + 2,
+            u128::from(u64::MAX),
+            u128::from(u64::MAX) + 2,
+            u128::MAX,
+        ] {
+            let mut out = Vec::new();
+            put(&mut out, n);
+            assert_eq!(Bytes(&out).number::<u128>(), Some(n));
+            assert_eq!(Bytes(&out).number::<u64>(), u64::try_from(n).ok(), "{n}");
+            assert_eq!(Bytes(&out).number::<u32>(), u32::try_from(n).ok(), "{n}");
+        }
+        let mut out = Vec::new();
+        put(&mut out, 300u32);
+        assert_eq!(out, [0xac, 0x02]);
+    }
 }

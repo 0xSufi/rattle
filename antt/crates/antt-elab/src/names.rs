@@ -1037,7 +1037,7 @@ impl<'src, 't> NameTable<'src, 't> {
             tok,
             given,
             text: text.into(),
-            hint_len: hint.len() as u32,
+            hint_len: antt_terms::store::count32(hint.len()),
             by,
         });
         tok

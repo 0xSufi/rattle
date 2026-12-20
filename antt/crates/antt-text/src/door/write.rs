@@ -9,6 +9,7 @@ use antt_terms::globals::{DefBody, ItemRef};
 use antt_terms::level::Level;
 use antt_terms::published::Showing;
 use antt_terms::record::RecordDecl;
+use antt_terms::store::count32;
 use antt_terms::syntax::{DataId, DefId, Fields, LevelArgs, LevelId, Name, Tm, TmId};
 use std::sync::Arc;
 
@@ -317,7 +318,7 @@ impl Writer {
     }
 
     fn name(&mut self, over: Showing<'_>, n: Name) {
-        let next = self.names.len() as u32;
+        let next = count32(self.names.len());
         let at = *self.names.entry(n).or_insert(next);
         put(&mut self.out, at);
         if at == next {
@@ -336,7 +337,7 @@ impl Writer {
     }
 
     fn level_id(&mut self, over: Showing<'_>, l: LevelId) {
-        let next = self.levels.len() as u32;
+        let next = count32(self.levels.len());
         let at = *self.levels.entry(l).or_insert(next);
         put(&mut self.out, at);
         if at == next {
@@ -381,9 +382,9 @@ impl Writer {
                 self.out.push(53);
                 put(&mut self.out, d.0);
                 put(&mut self.out, past);
-                (t, self.order.len() as u32)
+                (t, count32(self.order.len()))
             } else if let Some(above) = self.todo.pop() {
-                let (t, here) = (self.kids[above.0].0, self.order.len() as u32);
+                let (t, here) = (self.kids[above.0].0, count32(self.order.len()));
                 self.node(over, here, ts.get(t), first);
                 self.kids.truncate(first);
                 (at, first) = above;

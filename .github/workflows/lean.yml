@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Lean side of the x86 model, on every change to it.
+name: x86 model (Lean)
+on:
+  pull_request:
+    paths: ["x86-model/**", "ci/**", ".github/workflows/lean.yml"]
+  push:
+    branches: [main]
+    paths: ["x86-model/**", "ci/**", ".github/workflows/lean.yml"]
+concurrency:
+  group: lean-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: ci/lean-build.sh

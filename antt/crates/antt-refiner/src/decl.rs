@@ -16,7 +16,7 @@ use antt_tree::finding::{
     ExpectedFunctionType, ExpectedType, LevelOrigin, Mark as Marked, Meets, Meta, Scope, Thing,
     TypeMismatch, Unsolved,
 };
-use antt_tree::made::{Ask, Dead, Declared, Made, NoteKind, Phase, Role, Signature};
+use antt_tree::made::{Ask, Dead, Declared, FilledIn, Made, NoteKind, Phase, Role, Signature};
 use antt_tree::rows::{self, How, Kernel};
 use antt_tree::syntax::{
     ArgLabel, ArgPat, Binder as Written, BinderKind, Clause, DeclId, DeclKind, List, Named, Origin,
@@ -45,6 +45,8 @@ pub struct State {
     /// the types of the functions whose bodies are read; whether all are statements, once that is asked
     pub typed: Vec<(Cx, Val)>,
     pub proves: Option<bool>,
+    /// of an axiom's statement: for each kind of part that the text leaves to antt ([`FilledIn`]), the first place of one
+    filled: [Option<Place>; FilledIn::ALL.len()],
 }
 
 /// The places of a declared telescope, as they are written.
@@ -85,6 +87,37 @@ impl El<'_, '_> {
         self.sketch &= self.group_holds(HOLE);
         self.leaves = !self.sketch;
         self.m.names_atoms = self.wording || self.sketch;
+    }
+
+    /// The text leaves a part of this kind to antt here. It counts where the group is an axiom: all that such a group reads is its statement,
+    /// with the parameters of the `mod _` blocks around it, which lead its type. A part in such a parameter stands outside the group's text,
+    /// so it is told at the axiom's name, and so is one that has no place. Nothing takes it back: a part that a dropped trial met counts too.
+    pub fn fills_in(&mut self, cx: Cx, what: FilledIn, at: Place) {
+        // (a run that reads a term alone, as a tactic's own does, has a tree with no declaration)
+        if self.tree.decls() == 0 {
+            return;
+        }
+        let root = self.tree[self.tree.root()];
+        if !(root.sealing.axiom && matches!(root.kind, DeclKind::Function { .. })) {
+            return;
+        }
+        let at = match self.ambient(cx).header != 0 || at == Place::default() {
+            true => root.name.at,
+            false => at,
+        };
+        let first = &mut self.decls.filled[what as usize];
+        if first.is_none_or(|had| at < had) {
+            *first = Some(at);
+        }
+    }
+
+    /// A note for each kind of part that the axiom's statement leaves to antt, at the first such part.
+    fn note_what_was_filled_in(&mut self) {
+        for what in FilledIn::ALL {
+            if let Some(at) = self.decls.filled[what as usize] {
+                self.note(at, NoteKind::AxiomStatementFilledIn(what), Vec::new());
+            }
+        }
     }
 
     /// As it is declared, without its module.
@@ -346,6 +379,9 @@ impl El<'_, '_> {
         }
         if sealing.axiom {
             let put = self.by_signatures(Role::Declared, &all, made);
+            if put.is_ok() {
+                self.note_what_was_filled_in();
+            }
             return put.inspect_err(|_| made.signature = Signature::Rejected);
         }
         self.lifts.for_a_twin &= !self.sketch && self.body_may_be_short(group);

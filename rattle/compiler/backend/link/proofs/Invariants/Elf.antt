@@ -5,6 +5,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Elf {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Symbols
 pub mod Sections
+pub mod Frames
 pub mod Format
 pub mod BuildId
 from Prim.Native.Nat use ◌-◌

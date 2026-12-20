@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# AnTT's gate, on every change that could affect a verdict.
+name: AnTT gate
+on:
+  pull_request:
+    paths: ["antt/**", "ci/**", ".github/workflows/antt.yml"]
+  push:
+    branches: [main]
+    paths: ["antt/**", "ci/**", ".github/workflows/antt.yml"]
+concurrency:
+  group: antt-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  gate:
+    # The test programs take about 25 GB of disk and many core-hours: a hosted runner is too small.
+    runs-on: [self-hosted, linux, x64, rattle-large]
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: cd antt && rustup show active-toolchain
+      - name: Gate
+        run: ci/antt-gate.sh
+  gate-kernel:
+    # The extra steps for a change to a kernel or to what feeds one.
+    if: github.event_name == 'pull_request'
+    runs-on: [self-hosted, linux, x64, rattle-large]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Did a kernel change?
+        id: kernel
+        run: |
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" |
+            grep -qE '^antt/(kernels/|crates/(antt-terms|antt-bytes|antt-appendvec|antt-values)/)'; then
+            echo "changed=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Gate, with the steps for a kernel
+        if: steps.kernel.outputs.changed == 'yes'
+        run: ci/antt-gate.sh --kernel

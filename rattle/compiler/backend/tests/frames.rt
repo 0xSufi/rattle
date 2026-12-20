@@ -1,0 +1,31 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Aborts below four calls, for `frames.sh` to walk the stack.
+
+use core::hint::black_box;
+
+#[inline(never)]
+fn third(depth: u64) -> u64 {
+    if black_box(depth) == 3 {
+        core::process::abort();
+    }
+    black_box(depth) + 1
+}
+
+/// What is live across the call takes saved registers or room in the frame.
+#[inline(never)]
+fn second(depth: u64) -> u64 {
+    let (a, b, c) = (black_box(depth), black_box(5), black_box(7));
+    third(depth + 1) + a * b + c
+}
+
+#[inline(never)]
+fn first(depth: u64) -> u64 {
+    let kept = black_box(depth);
+    second(depth + 1) + kept
+}
+
+fn main() -> u8 {
+    first(black_box(1)) as u8
+}

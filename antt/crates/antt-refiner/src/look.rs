@@ -14,7 +14,7 @@ use antt_tree::finding::parts::{ForTheKernel, NotFilled};
 use antt_tree::finding::{
     BlankOrigin, CannotInfer, DependsOnUnadmitted, ImplicitRequired, Kind as Refused, Shown, Thing,
 };
-use antt_tree::made::FoundAgain;
+use antt_tree::made::{FilledIn, FoundAgain};
 use antt_tree::names::Made;
 use antt_tree::rows::Kernel;
 use antt_tree::syntax::{DeclId, DeclKind, InScope, List, Passes, Tm as Text, TmId};
@@ -587,6 +587,7 @@ impl El<'_, '_> {
         if self.ambient(cx).opens_a_name {
             return Err(ImplicitRequired::InstanceOfAnOpenedName { binder, head }.at(at));
         }
+        self.fills_in(cx, FilledIn::Instance, at);
         let by_result = false;
         let origin = BlankOrigin::Implicit {
             head,

@@ -518,7 +518,8 @@ impl Record {
         let (mut lines, mut edges) = (Vec::with_capacity(m), Vec::new());
         let mut line_of = vec![NONE; n];
         for k in 0..m {
-            let name = r.uint().ok()? as u32;
+            // (a number that 32 bits cannot say names nothing: it is never cut to one that does)
+            let name = u32::try_from(r.uint().ok()?).ok()?;
             // (at most one line for a name: a second makes the record unreadable)
             if std::mem::replace(line_of.get_mut(name as usize)?, k as u32) != NONE {
                 return None;
@@ -527,7 +528,7 @@ impl Record {
             r.take(HASHES).ok()?;
             let from = edges.len() as u32;
             for _ in 0..r.uint().ok()? {
-                let edge = r.uint().ok()? as u32;
+                let edge = u32::try_from(r.uint().ok()?).ok()?;
                 if (edge / 8) as usize >= n {
                     return None;
                 }
@@ -1018,6 +1019,51 @@ mod tests {
         );
         assert!(r.number("p.B.C").is_some() && read_back(&r, "p.B.C").is_none());
         assert!(r.number("p.Z").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line names its name, and an edge the name that it leads to, by a number below the count of names. A number that 32 bits cannot say names
+    /// nothing, so the record is not read: cut to 32 bits, 2³² + k was the name k, which passed the check that followed.
+    #[test]
+    fn a_number_that_32_bits_cannot_say_names_nothing_and_is_never_cut_to_a_name() {
+        let mut named = Named::default();
+        let dir = folder("wide");
+        let lines = vec![line(&mut named, "p.B", 4, &[("p.A", Edge::Import)])];
+        Record::default().write(&dir, &named, lines, &[]);
+        let file = dir.join(Of::Plain.file());
+        let bytes = std::fs::read(&file).expect("the record");
+        let body = bytes.len() - 8;
+        // (up to the one line: the build, the names, the count of lines; then its name, its hashes, the count of its edges, the edge)
+        let mut r = Reader {
+            bytes: &bytes[..body],
+            pos: Of::Plain.magic().len(),
+        };
+        r.str().expect("the build");
+        for _ in 0..r.uint().expect("the count of names") {
+            r.str().expect("a name");
+        }
+        assert_eq!(r.uint(), Ok(1));
+        let name_at = r.pos;
+        let name = r.uint().expect("the line's name");
+        let name_ends = r.pos;
+        r.take(HASHES).expect("its hashes");
+        assert_eq!(r.uint(), Ok(1));
+        let edge_at = r.pos;
+        let edge = r.uint().expect("the edge");
+        let edge_ends = r.pos;
+        let reads = |at: usize, ends: usize, number: u64| {
+            let mut forged = bytes[..at].to_vec();
+            put_uint(&mut forged, number);
+            forged.extend(&bytes[ends..body]);
+            forged.extend(sum(&forged).to_le_bytes());
+            std::fs::write(&file, &forged).expect("written");
+            read_back(&Record::read(&dir), "p.B").is_some()
+        };
+        assert!(reads(name_at, name_ends, name) && reads(edge_at, edge_ends, edge));
+        for wide in [1 << 32, 1 << 35, 1 << 63] {
+            assert!(!reads(name_at, name_ends, wide + name), "the name {wide}");
+            assert!(!reads(edge_at, edge_ends, wide + edge), "the edge {wide}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

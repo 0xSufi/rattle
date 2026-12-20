@@ -99,7 +99,8 @@ lines are matched against the reported obligations), `HasHoles` for one that has
 elaborated term, the kernel's own kind — while no other declaration may be rejected (one with
 holes is allowed: that is how a dependent's rejection is provoked). Optional `-- message: <text>`
 lines right after line 1 each pin one line the rendered errors of that declaration must contain
-(for error texts the specification fixes, such as a missing case's clause skeleton). A fixture in which several declarations are
+(for error texts the specification fixes, such as a missing case's clause skeleton). A fixture whose line 1 is `-- expect: reject [AxiomNotAccepted] <name>` is of another form: the tree's project file names the axiom `<name>`, and the check does not
+accept it all the same, because antt fills in a part of its statement (`docs/surface-syntax.md` §2.2). No declaration of it is refused; the verdict is `rejected:user`; the axioms that are not accepted are that one and those of its `-- also: [AxiomNotAccepted] <name>` lines; and its `-- message:` lines are held to the words of the refusal. It takes no `-- code:` line. A fixture in which several declarations are
 refused names the others on lines `-- also: [Kind] <name>`, one each: every one of them must end rejected with that kind, one that is
 only skipped because it rests on a refused one too (`[DependsOnUnadmitted]`). So a file of pairs of spellings pins that both of a pair
 get one verdict. A line `-- code: <code> <name>` pins the code of the first error of a declaration that line 1 or an `-- also:` line

@@ -66,7 +66,7 @@ Start with [the primer](docs/primer.md). See [the index](docs/README.md) for the
 
 ## Trusted base
 
-This repository contains a fast AnTT kernel and a slow AnTT kernel, the latter of which was verified via [Aeneas](https://github.com/AeneasVerif/aeneas)[^5] (an interesting project would be to bootstrap, writing the fast AnTT kernel in Rattle). `antt check` trusts the fast kernel, the serializer and other code that pass terms to it, any cache from previous runs, any enabled native extensions, the third-party crates `libc`, `num-bigint`, and `mimalloc`, and the Rust toolchain. It also trusts that the elaborator and any plugins transform your source into the intended statement. As a final check for an important theorem, you can recheck it with a fresh cache and the slow kernel:
+This repository contains a fast AnTT kernel and a slow AnTT kernel, the latter of which was verified via [Aeneas](https://github.com/AeneasVerif/aeneas)[^5] (an interesting project would be to bootstrap, writing the fast AnTT kernel in Rattle). `antt check` trusts the fast kernel, the serializer and other code that pass terms to it, any cache that `ANTT_CACHE_DIR` names (with that variable unset a check uses none), any enabled native extensions, the third-party crates `libc`, `num-bigint`, and `mimalloc`, and the Rust toolchain. It also trusts that the elaborator and any plugins transform your source into the intended statement. As a final check for an important theorem, you can recheck it with a fresh cache and both kernels:
 
 ```sh
 export ANTT_CACHE_DIR=$(mktemp -d)
@@ -74,7 +74,7 @@ antt check src
 antt-core --show NAME $ANTT_CACHE_DIR
 ```
 
-Here `NAME` is the fully qualified name of a definition, such as `std.Nat.add_comm`. `antt-core` rechecks the core terms that `antt check` wrote, using the slow kernel by default, and prints the elaborated form of the transitive closure of `NAME`'s type, so that you can check it against the intended statement. Note that:
+Here `NAME` is the fully qualified name of a definition, such as `std.Nat.add_comm`. `antt-core` rechecks the core terms that `antt check` wrote, using both kernels by default (the fast one and then the slow one), and prints the elaborated form of the transitive closure of `NAME`'s type, so that you can check it against the intended statement. Note that:
 - `antt-core` does not read the project file, so any native extensions and axioms that the project uses must be passed to it via `--allow-native-ext` and `--allow-axioms`. See [the reference](docs/core-checker.md).
 - We intentionally do not pass `--interfaces` or `--recheck-links` to `antt` above, since doing so pulls in so-called interface files (as used by Rattle's Bazel integration) that act as another sort of cache.
 

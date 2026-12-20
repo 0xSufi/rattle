@@ -15,6 +15,8 @@ The Rattle compiler is written in Rattle, so something else has to compile it fi
 | 4 | Stage 3 | An O3 build |
 | 5 | Stage 4 | Another O3 build, which must match stage 4 byte for byte |
 
+Stage 0's AnTT asks its main kernel alone, since stage 1 is one long computation. The AnTT that is linked into the later stages asks [both kernels](../README.md#two-kernels), unless `RATTLE_SECOND_KERNEL=off` is set.
+
 For stage 1, AnTT runs a small Rattle compiler that is itself written in AnTT. [The reference front end](../reference/README.md) lowers source to MIR, and a simple backend in `backend/` turns that MIR into an executable. This backend is verified against [the same theorem](../compiler/backend/refinement/README.md) as the main compiler, and AnTT checks its proof directly. That theorem assumes that the reference's MIR never faults, which we don't prove.
 
 ## Rechecking proofs

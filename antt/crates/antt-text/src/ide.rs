@@ -197,7 +197,10 @@ pub fn analyze_in(
     // record fields are colored where they are declared but enter no name-keyed map: two
     // records, or a record and a definition, may use the same field name
     for s in session.field_sites() {
-        site_kind.insert((s.start as u32, s.end as u32), TokenKind::Field);
+        // (the editor's places are 32 bits: of a longer text, a site that they cannot say is marked nowhere)
+        if let (Ok(start), Ok(end)) = (u32::try_from(s.start), u32::try_from(s.end)) {
+            site_kind.insert((start, end), TokenKind::Field);
+        }
     }
     // tokens, block by block from the lexer, comments included (a block that fails to lex falls
     // back to a comment-only scan, so that at least its comments stay gray); identifiers
@@ -230,7 +233,7 @@ pub fn analyze_in(
                     .or_else(|| {
                         kinds.get(&(
                             span.start,
-                            (sp.start + text[sp.start..sp.end].rfind('@')?) as u32,
+                            u32::try_from(sp.start + text[sp.start..sp.end].rfind('@')?).ok()?,
                         ))
                     }) {
                     Some(RefKind::Local) => TokenKind::Variable,

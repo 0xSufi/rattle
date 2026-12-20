@@ -170,9 +170,10 @@ impl Meets for Skim<'_> {
             }
             _ => return Some(()),
         };
-        let item = file.items.len() as u32 + 1;
+        // (a file with more items, references or names than 32 bits count is refused, and no count is cut: the kernel would get another item)
+        let item = u32::try_from(file.items.len()).ok()?.checked_add(1)?;
         if std::mem::replace(self.1.get_mut(named)?, item) != item {
-            file.named.push(named as u32);
+            file.named.push(u32::try_from(named).ok()?);
         }
         Some(())
     }
@@ -252,13 +253,15 @@ impl<const ALL: bool> Meets for Writes<'_, '_, ALL> {
                     0 => Some(file.strings.get(at as usize)?.as_bytes()),
                     _ => file.levels.get(at as usize).copied(),
                 };
-                let next = all.len() as u32;
+                // (a door that has been told more names than 32 bits count is told no more: a place that was cut would be another name's)
+                let before = all.len();
+                let next = u32::try_from(before).ok()?;
                 if *near == 0 {
-                    *near = *all.entry(written()?).or_insert(next) + 1;
+                    *near = all.entry(written()?).or_insert(next).checked_add(1)?;
                 }
                 put(out, *near - 1);
                 match of {
-                    _ if all.len() as u32 == next => {}
+                    _ if all.len() == before => {}
                     0 => text(out, written()?),
                     _ => out.extend(written()?),
                 }
@@ -281,7 +284,9 @@ impl<const ALL: bool> Meets for Writes<'_, '_, ALL> {
             Literal(extension, payload) => {
                 text(out, file.strings.get(extension as usize)?.as_bytes());
                 text(out, payload);
-                let named = file.refs.len() as u32 + extension;
+                let named = u32::try_from(file.refs.len())
+                    .ok()?
+                    .checked_add(extension)?;
                 told.named.extend((!self.nameless).then_some(named));
             }
             Text(it) => text(out, file.strings.get(it as usize)?.as_bytes()),
@@ -481,7 +486,7 @@ impl<'a> File<'a> {
         while let Some((k, below_it_done)) = work.pop() {
             if below_it_done {
                 told.order.push(k);
-                told.places[k as usize] = told.order.len() as u32;
+                told.places[k as usize] = u32::try_from(told.order.len()).ok()?;
             } else if *told.places.get(k as usize)? == 0 {
                 work.push((k, true));
                 let its = told.begins[k as usize].1..told.begins[k as usize + 1].1;

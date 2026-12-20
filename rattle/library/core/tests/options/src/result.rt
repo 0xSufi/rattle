@@ -93,6 +93,41 @@ fn and_then(item: Result<u8, u8>) -> Result<u8, u8>
     )
 }
 
+fn or_else(item: Result<u8, u8>) -> Result<u8, bool>
+    ensures { result ≡ elim item [ Ok n ↦ Ok n | Err n ↦ Err (ltb n 7) ] }
+{
+    item.or_else(
+        |n: u8| -> Result<u8, bool>
+            ensures { result ≡ Err (ltb n 7) }
+        { Err(n < 7) },
+    )
+}
+
+fn map_or_else(item: Result<u8, u8>) -> u8
+    ensures { result ≡ elim item [ Ok n ↦ n / 2 | Err n ↦ n / 4 ] }
+{
+    item.map_or_else(
+        |n: u8| -> u8
+            ensures { result ≡ n / 4 }
+        { n / 4 },
+        |n: u8| -> u8
+            ensures { result ≡ n / 2 }
+        { n / 2 },
+    )
+}
+
+fn inspect(item: Result<u8, u8>) -> Result<u8, u8>
+    ensures { result ≡ item }
+{
+    item.inspect(|_n: &u8| {})
+}
+
+fn inspect_err(item: Result<u8, u8>) -> Result<u8, u8>
+    ensures { result ≡ item }
+{
+    item.inspect_err(|_n: &u8| {})
+}
+
 fn and(item: Result<u8, u8>, other: Result<bool, u8>) -> Result<bool, u8>
     ensures { result ≡ elim item [ Ok _ ↦ other | Err n ↦ Err n ] }
 {

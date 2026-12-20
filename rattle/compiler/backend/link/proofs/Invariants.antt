@@ -19,6 +19,9 @@ pub from Rattle.link.crate.invariants.Elf.BuildId {𝓁} use
 pub from Rattle.link.crate.invariants.Elf {𝓁} use elf-dynamic_tables, elf-first_page
 pub from Rattle.link.crate.invariants.Elf.Format {𝓁} use
     elf-format-put_u16s, elf-format-put_u32s, elf-format-put_u64s
+pub from Rattle.link.crate.invariants.Elf.Frames {𝓁} use
+    elf-frames-ends_above, elf-frames-entries_of, elf-frames-impl-Rules-add_ends,
+    elf-frames-of_quick, elf-frames-section
 pub from Rattle.link.crate.invariants.Elf.Sections {𝓁} use elf-sections-impl-SectionTable-new
 pub from Rattle.link.crate.invariants.Elf.Symbols {𝓁} use
     elf-symbols-entries_of, elf-symbols-is_literal, elf-symbols-join_names, elf-symbols-names_of

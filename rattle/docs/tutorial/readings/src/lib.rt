@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn count_above(readings: &[u32], limit: u32) -> usize
+    ensures { result ≡ specs.count_above limit readings.now }
+{
+    let mut count = 0;
+    for &reading in readings {
+        if reading > limit {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Keeps the first reading of each ten, if the tens never fall.
+pub fn one_per_ten(mut readings: Vec<u32>) -> Option<Vec<u32>>
+    ensures {
+        elim result [
+            | Some kept ↦ specs.TensNeverFall readings × (kept ≡ specs.one_per_ten readings)
+            | None ↦ ¬ specs.TensNeverFall readings
+        ]
+    }
+{
+    let in_order = readings.is_sorted_by(
+        |x: &u32, y: &u32| -> bool ensures { result ≡ leb (x.now / 10) (y.now / 10) } { *x / 10 <= *y / 10 },
+    );
+    if !in_order {
+        return None;
+    }
+    readings.dedup_by_key(
+        |reading: &mut u32| -> u32
+            ensures { (result ≡ reading.old / 10) × (reading.new ≡ reading.old) }
+        { *reading / 10 },
+    );
+    Some(readings)
+}

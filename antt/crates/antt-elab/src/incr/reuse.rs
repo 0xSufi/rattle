@@ -1083,8 +1083,8 @@ fn decode_reports_with(
                 kernel_peak_charged_bytes: memory.get(3)?.as_u64()?,
             },
             counters: DeclCounters {
-                metas_created: metas.first()?.as_u64()? as u32,
-                metas_solved: metas.get(1)?.as_u64()? as u32,
+                metas_created: u32::try_from(metas.first()?.as_u64()?).ok()?,
+                metas_solved: u32::try_from(metas.get(1)?.as_u64()?).ok()?,
                 elab_micros: 0,
                 kernel_micros: 0,
             },

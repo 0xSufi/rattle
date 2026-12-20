@@ -536,6 +536,18 @@ impl Meter {
 mod tests {
     use super::*;
 
+    /// A place or a length as 32 bits keep it (`narrow`): what a name's length is put through before it is looked at (`term::Builder::name`).
+    #[test]
+    fn a_place_that_32_bits_say_is_kept_whole_and_a_larger_one_is_a_limit_and_never_its_low_bits() {
+        for place in [0, 7, u32::MAX as usize] {
+            assert_eq!(caught(|| narrow(place)).map(|it| it as usize), Ok(place));
+        }
+        // (2³² + 3 cut to 32 bits is 3: a name of that length would be taken for a short name of its first three bytes)
+        for place in [u32::MAX as usize + 1, (1 << 32) + 3, usize::MAX] {
+            assert_eq!(caught(|| narrow(place)), Err(Limit::Rows));
+        }
+    }
+
     #[test]
     fn work_for_no_task_has_a_limit() {
         let mut task = Meter::default();

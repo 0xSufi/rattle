@@ -1,0 +1,4 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- `Harness` is the test's own text. `../../mkantt.py` writes the modules with the samples beside it.
+pub mod Harness

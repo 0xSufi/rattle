@@ -440,6 +440,11 @@ thread_local! {
 type AHostsRun = fn(&mut crate::session::Resolve<'_>, CheckOptions);
 
 thread_local! {
+    /// The axioms that the steps which this test's thread runs from now on accept, and no others. None: each step accepts what a check accepts that is told nothing.
+    static ACCEPTS: std::cell::Cell<&'static [&'static str]> = const { std::cell::Cell::new(&[]) };
+}
+
+thread_local! {
     static AN_ENTRY: std::cell::Cell<Option<AHostsRun>> = const { std::cell::Cell::new(None) };
     static ENCODER: std::cell::Cell<crate::artifact::ItemEncoder> = Default::default();
 }
@@ -524,6 +529,7 @@ fn step_if_it_opens(
     let (as_texts, turns) = (AS_TEXTS.get(), TURNS.get());
     let (keeps, draws, jobs) = (KEEPS.get(), DRAWS.get(), JOBS.get());
     let (item_encoder, an_entry) = (ENCODER.get(), AN_ENTRY.get());
+    let accepts = ACCEPTS.get();
     let passes = PASSES.with_borrow(Clone::clone);
     let the_step = move |stack| {
         crate::session::HEADER_TAKEN_FOR_ANOTHER.set(a_bug_stops.map(str::to_string));
@@ -590,6 +596,12 @@ fn step_if_it_opens(
             item_encoder,
             passes,
             places: draws.map(|seed| Arc::new(crate::session::Drawn(jobs, seed)) as _),
+            axioms: match accepts {
+                [] => CheckOptions::on(stack).axioms,
+                names => crate::session::AcceptedAxioms::Only(
+                    names.iter().map(|name| name.to_string()).collect(),
+                ),
+            },
             limits: match steps {
                 Some(steps) => CheckOptions::on(stack).limits.with_max_steps(steps),
                 None => CheckOptions::on(stack).limits,
@@ -843,6 +855,97 @@ fn a_step_with_no_record_packs_says_and_writes_all_else_as_ever() {
         made
     });
     assert!(!made);
+}
+
+/// What rests, at a remove, on the two axioms of `Aa.Ax` in the test below.
+const OVER_AX: &str =
+    "from Bb.Top use N, z, g, w\n\npub g2 : Id N z z\ng2 = g\n\npub w2 : Id N z z\nw2 = w\n";
+
+/// A PART BRINGS WHAT AN AXIOM'S STATEMENT LEAVES TO ANTT. `Aa.Ax` states `given` with a blank, and `written` without one. `Bb.Top` rests on both, and `Cc.Top` on
+/// `Bb.Top`. Each step names both axioms. It does not accept `given` and accepts `written`: the step for `Bb`, which has the texts of `Aa` and its files below; and the
+/// step for `Cc`, to which `Aa` comes as the parts that the step for `Bb` carried, which hold no text and no place. So does a host's entry over those parts, which
+/// has let go of the graph when it ends.
+#[test]
+fn a_part_brings_what_an_axioms_statement_leaves_to_antt() {
+    let ax = "from Aa.Nat use N, z\n\naxiom pub given : Id _ z z\n\naxiom pub written : Id N z z\n";
+    let bb = "pub from Aa.Nat use N, z\nfrom Aa.Ax use given, written\n\npub g : Id N z z\ng = given\n\npub w : Id N z z\nw = written\n";
+    let aa = || vec![("Aa.Nat", AA_NAT.to_string()), ("Aa.Ax", ax.to_string())];
+    let bb = || ("Bb", vec![("Bb.Top", bb.to_string())]);
+    let room = Room::new("filled-in-a-part");
+    // (the lowest step proves nothing, and is told of no axiom)
+    let a = step(&room, "Aa", &["Aa.Nat", "Aa.Ax"], vec![("Aa", aa())], &[]);
+    let given = (a.module("Aa.Ax").expect("reported").decls.iter())
+        .find(|d| d.name == "given")
+        .expect("declared");
+    assert_eq!(given.filled_in().len(), 1, "PREMISE: {}", brief(&a));
+    let said = |c: &LibraryChecked, module: &str| {
+        let m = c.module(module).unwrap_or_else(|| panic!("{}", brief(c)));
+        assert!(m.all_admitted(), "{}", brief(c));
+        let lacks: Vec<String> = m.not_accepted.iter().map(|a| a.whole_name()).collect();
+        let filled: Vec<_> = (m.filled_in.iter())
+            .map(|it| {
+                let kinds: Vec<_> = it.parts.iter().map(|part| part.what).collect();
+                (it.axiom.whole_name(), kinds)
+            })
+            .collect();
+        (lacks, filled, m.verdict())
+    };
+    let wanted = (
+        vec!["Aa.Ax.given".to_string()],
+        vec![(
+            "Aa.Ax.given".to_string(),
+            vec![crate::report::FilledIn::Blank],
+        )],
+        crate::session::Verdict::RejectedUser,
+    );
+    ACCEPTS.set(&["Aa.Ax.given", "Aa.Ax.written"]);
+    let b = step(&room, "Bb", &["Bb.Top"], vec![("Aa", aa()), bb()], &["Aa"]);
+    assert_eq!(
+        said(&b, "Bb.Top"),
+        wanted,
+        "over the files of the step below"
+    );
+    assert!(
+        matches!(&b.carried, Some(Ok(all)) if !all.is_empty()),
+        "PREMISE: {:?}",
+        b.carried
+    );
+    AN_ENTRY.set(Some(|resolve, opts| {
+        let opts = CheckOptions {
+            carry: None,
+            ..opts
+        };
+        let fin = super::entry::finished_over("Host", OVER_AX, resolve, opts);
+        // (the entry has a report of the part's module, with no text: the row that says it is the part's)
+        let of_ax = fin.imported.iter().find(|m| m.name == "Aa.Ax");
+        assert!(
+            of_ax.is_none_or(|m| m.src.is_empty()),
+            "PREMISE: Aa comes as parts"
+        );
+        let whole = |it: &crate::session::RestedOn| it.whole_name();
+        let lacks: Vec<String> = fin.report.not_accepted.iter().map(whole).collect();
+        assert_eq!(lacks, ["Aa.Ax.given"], "an entry: {:?}", fin.report.decls);
+        let filled = fin.report.filled_in.iter();
+        let kinds: Vec<_> = filled
+            .flat_map(|it| it.parts.iter().map(|part| part.what))
+            .collect();
+        assert_eq!(kinds, [crate::report::FilledIn::Blank], "an entry");
+    }));
+    let handed = vec![
+        ("Aa", Vec::new()),
+        bb(),
+        ("Cc", vec![("Cc.Top", OVER_AX.to_string())]),
+    ];
+    let c = step(&room, "Cc", &["Cc.Top"], handed, &["Bb"]);
+    AN_ENTRY.set(None);
+    ACCEPTS.set(&[]);
+    // (the lowest module has come as a part, which has no text)
+    assert!(
+        c.module("Aa.Ax").is_none_or(|m| m.src.is_empty()),
+        "PREMISE: {}",
+        brief(&c)
+    );
+    assert_eq!(said(&c, "Cc.Top"), wanted, "over parts alone");
 }
 
 /// A module that gets no file is reported and carried as one that gets it, and leaves nothing else in the directory.

@@ -1,0 +1,63 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Which calls fit in how much stack, whatever memory, the kernel and their callees answer.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from RattleDenotation.Operations use
+    Builtin, Call, Invocation, Op, abort, end_of_scope, find_thread_local, for_frame, on_world,
+    plain, reserve, spawn
+from RattleDenotation.Program use Program, enter
+from RattleLanguage.MemoryOp use allocate_stack
+from RattleLanguage.Syntax use user_abort
+from RattleLanguage.Value use Value
+from RattleStack.Ledger use Sizes, size_of
+from RattleTrees.Node use Node, choose, fault, op, ret, ◌⊕◌
+from RattleTrees.Tree use Tree, root
+from std.Logic use inl, inr
+
+-- The rest either take stack or tables that nothing here counts, start a thread, or end the program
+-- for lack of something. A panic is allowed.
+abbrev pub IsCounted : Builtin → Type 0
+IsCounted (abort user_abort) = Unit
+IsCounted (abort _) = ⊥
+IsCounted (reserve for_frame) = Unit
+IsCounted (reserve end_of_scope) = Unit
+IsCounted (reserve _) = ⊥
+IsCounted (spawn _ _) = ⊥
+IsCounted (on_world (plain (allocate_stack _ _))) = ⊥
+IsCounted (on_world (find_thread_local _ _ _)) = ⊥
+IsCounted _ = Unit
+
+mod _ (program : Program) (sizes : Sizes) where
+  -- What has to hold of a tree's root, given what `Later` asks of the trees below it.
+  abbrev pub FitsNode :
+      (Later : (A : Type 0) → (A → Type 0) → ℕ → Tree (Op ⊕ Call) A → Type 0) {A : Type 0}
+      (Post : A → Type 0) (room : ℕ)
+      → Node (Op ⊕ Call) A (Tree (Op ⊕ Call) A)
+      → Type 0
+  FitsNode _ Post _ (ret a) = Post a
+  FitsNode _ _ _ fault = Unit
+  FitsNode Later {A} Post room (choose arity next) = (choice : _) → Later A Post room (next choice)
+  FitsNode Later {A} Post room (op (inl builtin) next) =
+      IsCounted builtin × ((answer : _) → Later A Post room (next answer))
+  FitsNode Later {A} Post room (op (inr invocation) next) =
+      (size_of sizes invocation ≤ room)
+      × Later Value (λ _. Unit) (room - size_of sizes invocation) (enter program invocation)
+      × ((value : Value) → Later A Post room (next value))
+
+  -- For its first `steps` nodes on each path, the tree takes no more than `room` bytes for its
+  -- calls, and returns only what meets `Post`.
+  abbrev pub Fits :
+      (steps : ℕ) {A : Type 0} (Post : A → Type 0) (room : ℕ) → Tree (Op ⊕ Call) A → Type 0
+  Fits zero _ _ _ = Unit
+  Fits (suc steps) Post room tree = FitsNode (λ B. Fits steps {A = B}) Post room (root tree)
+
+  -- The bound that a contract would state: the call and all below it take no more than `bytes`.
+  pub record TakesAtMost (bytes : ℕ) (invocation : Invocation) : Type 0 where
+    pub own : size_of sizes invocation ≤ bytes
+    pub rest : (steps : ℕ)
+        → Fits steps {A = Value}
+            (λ _. Unit)
+            (bytes - size_of sizes invocation)
+            (enter program invocation)

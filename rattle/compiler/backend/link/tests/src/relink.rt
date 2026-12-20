@@ -3,8 +3,9 @@
 
 //! Edits a program at random, and checks each patched file by following its references.
 
+use crate::frames::FRAMES;
 use crate::programs::{define, object_of, returns};
-use crate::reader::{load_alignment, number, range};
+use crate::reader::{load_alignment, number, range, section, section_name};
 use base::{ItemId, Name};
 use link::{Relinker, Update};
 use object::{
@@ -439,6 +440,19 @@ fn a_static_and_its_pointers_are_patched() {
         assert_eq!(number(&output.file, after, 1), byte as usize);
     }
     assert!(is_patched(&mut output, &entry, &[], Vec::new()));
+}
+
+/// They describe the code from before the patch.
+#[test]
+fn a_patch_empties_the_frames() {
+    let (entry, mut output) = (calls_main(), Output::new());
+    assert!(!is_patched(&mut output, &entry, &[], Vec::new()));
+    assert!(!section(&output.file, FRAMES).is_empty());
+
+    let batches = with_pointers(1, 1, 1);
+    assert!(is_patched(&mut output, &entry, &[a_static()], batches));
+    assert_eq!(section_name(&output.file, FRAMES), ".debug_frame");
+    assert!(section(&output.file, FRAMES).is_empty());
 }
 
 fn aligned(item: u64, align: u64) -> Batch {

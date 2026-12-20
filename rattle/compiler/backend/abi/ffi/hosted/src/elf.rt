@@ -43,6 +43,9 @@ pub const SHT_RELA: u64 = 4;
 
 pub const SHT_NOBITS: u64 = 8;
 
+/// Of a section that is loaded.
+pub const SHF_ALLOC: u64 = 2;
+
 /// A symbol's `info` is this binding plus its type.
 pub const STB_GLOBAL: u64 = 0x10;
 

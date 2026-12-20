@@ -1307,6 +1307,17 @@ impl<'a> Guests<'a> {
     }
 }
 
+/// Refuses a text that spans cannot reach ([`Span::reaches`]: 2 GiB or more), before a lexer is made of it. Every function here that makes a
+/// [`Lexer`] of a text asks this first: of a whole file, of a stretch (of the text up to the stretch's end, which is all that its lexer
+/// reads), and of a host's text from a place on. So every place and every count of bytes that a lexer narrows to 32 bits is below 2³¹: none
+/// is cut to its low bits, and none is taken for a ticket (docs/narrowing-casts.md).
+pub(crate) fn reached(src: &str) -> Result<(), SyntaxError> {
+    if !Span::reaches(src.len()) {
+        return Err(SyntaxError::finds(Span::at(0), || Finding::FileTooLarge));
+    }
+    Ok(())
+}
+
 /// [`lex_with`] with no plug-in: every use of imported syntax ends where its pair, counted, says
 /// ([`crate::plugin::LexScope::pair`]).
 pub fn lex(src: &str) -> Result<Tokens, SyntaxError> {
@@ -1314,9 +1325,7 @@ pub fn lex(src: &str) -> Result<Tokens, SyntaxError> {
 }
 
 pub fn lex_with(src: &str, guests: Guests<'_>) -> Result<Tokens, SyntaxError> {
-    if !Span::reaches(src.len()) {
-        return Err(SyntaxError::finds(Span::at(0), || Finding::FileTooLarge));
-    }
+    reached(src)?;
     let mut lx = Lexer::new(src, 0, (0, 0), &[], guests);
     header::read_a_file(&mut lx)?;
     Ok(lx.out)
@@ -1371,6 +1380,7 @@ fn lex_stretch_on(
         }
     }
     let src = &src[..at.end as usize];
+    reached(src)?;
     let mut lx = Lexer::new(src, at.start as usize, begins, syntax, guests);
     lx.run()?;
     // (a tab before the stretch has no fixed width, so the first line's columns can't be compared with those of later lines)
@@ -1395,8 +1405,11 @@ pub(crate) fn antt_end(
     syntax: &[SyntaxImport],
     guests: Guests<'_>,
 ) -> Result<usize, SyntaxError> {
-    // (nobody sees these tokens, so neither their lines nor their columns)
-    let mut lx = Lexer::new(src, from, (0, from as u32), syntax, guests);
+    reached(src)?;
+    // (nobody sees these tokens, so neither their lines nor their columns; `from` is a place of the text, which spans reach)
+    let from32 = u32::try_from(from)
+        .map_err(|_| SyntaxError::finds(Span::at(0), || Finding::FileTooLarge))?;
+    let mut lx = Lexer::new(src, from, (0, from32), syntax, guests);
     lx.out.toks.reserve(64);
     // (the brackets that are open, each by its kind and its place)
     let (mut seen, mut open): (usize, Vec<(TokKind, Span)>) = (0, Vec::new());
@@ -1545,7 +1558,7 @@ pub(crate) fn one_unwritten(
         tok: TokIx(0),
         given,
         text: text.into(),
-        hint_len: text.len() as u32,
+        hint_len: antt_terms::store::count32(text.len()),
         by: std::sync::Arc::clone(by),
     });
     one

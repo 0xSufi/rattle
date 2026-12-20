@@ -9,5 +9,7 @@
 # What a run loads is still on trust, so start from an empty cache. A promised body is judged by both and then handed over on trust,
 # so this is a second opinion and not the run that the proof covers, which is antt-core's (docs/kernel/proved.md). It runs on Linux alone.
 # Use it from antt's root: cargo build --config tools/cfg/recheck.toml. Of antt's crates, antt-elab alone reads the flag.
+# A host that prints for its own user checks by antt_elab::session::check_modules_for_a_host, which leaves the last line out, and has its words from agreement.
+# Rattle builds its antt this way unless it is told otherwise (rattle/README.md, "Two kernels").
 [target.'cfg(all())']
 rustflags = ["--cfg=antt_recheck"]

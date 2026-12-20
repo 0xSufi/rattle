@@ -27,7 +27,7 @@ use antt_tree::finding::{
     BlankOrigin, CannotInfer, DependsOnUnadmitted, ExpectedType, Internal, Limit, Matter,
     RewriteUndetermined, Thing, TypeMismatch,
 };
-use antt_tree::made::{About, Ask, Hovered, Made, NoteKind, OfACall, Shows};
+use antt_tree::made::{About, Ask, FilledIn, Hovered, Made, NoteKind, OfACall, Shows};
 use antt_tree::rows::{self, Kernel};
 use antt_tree::syntax::{CallId, DeclId, DeclKind, Marks, Passes, Tm as Text, TmId};
 use antt_tree::{Finding, Item, Place};
@@ -426,6 +426,7 @@ impl<'a> El<'a, '_> {
 
 impl El<'_, '_> {
     pub fn check_call(&mut self, cx: Cx, e: TmId, call: CallId, goal: Goal) -> Res<Out> {
+        self.fills_in(cx, FilledIn::Call, self.tree.at(e));
         let (tactic, shape) = self.met(e, call)?;
         if let Some((out, ty)) = self.as_first_read(cx, e)? {
             return self.meet(cx, e, out, ty, goal);
@@ -462,6 +463,7 @@ impl El<'_, '_> {
     }
 
     pub fn synth_call(&mut self, cx: Cx, e: TmId, call: CallId) -> Res<(Out, Val)> {
+        self.fills_in(cx, FilledIn::Call, self.tree.at(e));
         if let Some(taken) = self.as_first_read(cx, e)? {
             return Ok(taken);
         }

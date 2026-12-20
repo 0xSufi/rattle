@@ -28,6 +28,10 @@ mkdir -p build/stage{1..5}
 export ANTT_CACHE_DIR=$PWD/build/stage1/antt-cache
 
 echo "Stage 0"
+# Said at both ends, so that nobody takes such a compiler for a release's.
+one_kernel=
+[ -n "$second_kernel" ] || one_kernel="RATTLE_SECOND_KERNEL=off: the compiler's antt is built to ask one kernel alone."
+[ -z "$one_kernel" ] || echo "$one_kernel"
 # With a compiler given, antt has little to do, so it isn't worth optimizing fully.
 build_antt ${given:+--config profile.release.lto=false --config profile.release.codegen-units=16}
 generate_sources
@@ -58,5 +62,5 @@ done
 
 diff --recursive --brief build/stage4 build/stage5
 install build/stage5/rattle build/rattle
-echo "Stages 4 and 5 are equal. The compiler is build/rattle, and no theorem covers it."
+echo "Stages 4 and 5 are equal. The compiler is build/rattle, and no theorem covers it.${one_kernel:+ $one_kernel}"
 sha256sum build/rattle

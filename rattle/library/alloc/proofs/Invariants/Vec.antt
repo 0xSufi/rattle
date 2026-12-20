@@ -8,19 +8,23 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.alloc.crate.given {𝓁} as asked_for
 from Rattle.alloc.specs.Extracting use ChoosesIn, Sorting
 from Rattle.alloc.specs.Lemmas.Clearing use Clears
-from Rattle.alloc.specs.Lists use ExtendsSoFar, concat, dedup_onto, joined, repeated
+from Rattle.alloc.specs.Lists use
+    DecidedBy, ExtendsSoFar, concat, dedup_onto, joined, repeated
 from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
 from Rattle.alloc.specs.Runs use IsRun, KeepsAround, Runs, run
 from Rattle.alloc.specs.Vec use Makes, Retains
 from Rattle.core.specs.Lemmas.Traits.Clone use HasCloned
 from Rattle.core.specs.Traits.Clone use AreClones, Relation, or_itself
+from Rattle.core.specs.Traits.Calls use Reaches
 from Rattle.core.specs.Traits.Iterator.Ending use IsFinite, endless
 from Rattle.core.specs.Lemmas.Traits.Clone use HasCloned
 from Rattle.core.specs.Unsafe.Slot use contents
 from Rattle.core.specs.Unsafe.Slot.Owning use decode
 from RattleOwnership.Ends use Ends
 from RattleOwnership.Model use Model, number, pair
+from RattleOwnership.References use MutValue
 from native.List use drop, length, lengths, map-drop, map-take, replicate, take
+from std.Bool use Bool
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Option use Option
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -146,12 +150,24 @@ vec-removing-deduped g =
 abbrev HasNoMore : {A : Type 0} → Runs A → List A → Type 0
 HasNoMore gap elements = (gap.tail ≡ []) × length gap.front + length gap.middle ≤ length elements
 
+-- The calls so far led to `state`, and what is left to do gives what the whole does.
+abbrev pub DedupsAs : {F A : Type 0} (post : F → MutValue A × MutValue A → Bool → F → Type 𝓁) (start state : F)
+    → (elements : List A) → Runs A → Type 𝓁
+DedupsAs {A = A} post start state elements gap =
+    Reaches post start state
+    × ((test : A → A → Bool)
+        → DecidedBy post start test
+        → dedup_onto test gap.front gap.middle ≡ dedup_onto test [] elements)
+
 abbrev pub vec-removing-deduped_by : (g : _) → asked_for.vec-removing-deduped_by-given g
-vec-removing-deduped_by _ = record {
+vec-removing-deduped_by g = record {
   tight = λ now.
-      (now.gap.room ≡ 0) × 0 < length now.gap.front × HasNoMore now.gap now.args.elements;
+      ((now.gap.room ≡ 0) × 0 < length now.gap.front × HasNoMore now.gap now.args.elements)
+      × DedupsAs g.F-FnMut.post now.args.is_same now.is_same now.args.elements now.gap;
   tight-measure = λ now. length now.gap.middle;
-  loose = λ now. HasRoom now.gap × 0 < length now.gap.front × HasNoMore now.gap now.args.elements;
+  loose = λ now.
+      (HasRoom now.gap × 0 < length now.gap.front × HasNoMore now.gap now.args.elements)
+      × DedupsAs g.F-FnMut.post now.args.is_same now.is_same now.args.elements now.gap;
   loose-measure = λ now. length now.gap.middle;
 }
 

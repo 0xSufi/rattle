@@ -357,6 +357,16 @@ fn power_of_two(bytes: &[u8]) -> Option<u64> {
 }
 
 /// The answers that take one pass over the payloads, which is less work than to hand the numbers to the library.
+/// The low half of a wide word, whose high half the caller carries on its own.
+#[inline(always)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the low 64 bits are what is asked for: the caller has taken the high half as its carry"
+)]
+fn low_half(wide: u128) -> u64 {
+    wide as u64
+}
+
 fn in_one_pass(op: usize, a: &[u8], b: &[u8]) -> Option<Produced> {
     let order = || (a.len().cmp(&b.len())).then_with(|| a.iter().rev().cmp(b.iter().rev()));
     let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
@@ -371,7 +381,7 @@ fn in_one_pass(op: usize, a: &[u8], b: &[u8]) -> Option<Produced> {
         payload(both.map(|(x, y)| {
             let here = f(x.into(), y.into(), carry);
             carry = here >> 64;
-            here as u64
+            low_half(here)
         }))
     };
     Some(Produced::Lit(trimmed(match op {
@@ -422,7 +432,9 @@ fn shifted_left(a: &[u8], k: u64) -> Vec<u8> {
 /// The bytes of `a / 2 ^ k`, the highest of which may be zero.
 fn shifted_right(a: &[u8], k: u64) -> Vec<u8> {
     let (a, bits) = (&a[a.len().min((k / 8) as usize)..], k % 8);
-    let pair = move |(low, high): (&u8, &u8)| (u16::from_le_bytes([*low, *high]) >> bits) as u8;
+    // (the low byte of the pair, once it is shifted)
+    let pair =
+        move |(low, high): (&u8, &u8)| (u16::from_le_bytes([*low, *high]) >> bits).to_le_bytes()[0];
     let mut all = Vec::with_capacity(a.len());
     all.extend(a.iter().zip(&a[a.len().min(1)..]).map(pair));
     all.extend(a.last().map(|last| pair((last, &0))));
@@ -517,7 +529,12 @@ fn decode(bytes: &[u8]) -> BigUint {
     // (the last word is 0 if the bytes end on a word, and the library drops it)
     let (whole, rest) = bytes.as_chunks::<4>();
     let words = whole.iter().map(|word| u32::from_le_bytes(*word));
-    BigUint::new(words.chain(small(rest).map(|last| last as u32)).collect())
+    // (the bytes that are left are fewer than four, so the last word is its own low half)
+    let last = small(rest).map(|last| {
+        let [a, b, c, d, ..] = last.to_le_bytes();
+        u32::from_le_bytes([a, b, c, d])
+    });
+    BigUint::new(words.chain(last).collect())
 }
 
 /// An operation of [`OPS`] with two arguments and the answer. Each number is written in 64-bit words, the least

@@ -53,7 +53,7 @@ impl Met {
         near.resize(len, Mark::default());
         *self = Met {
             on: true,
-            first: block.end - len as u32,
+            first: block.end - crate::store::count32(len),
             near,
             ..Met::default()
         };

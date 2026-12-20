@@ -13,6 +13,7 @@ link constants src/elf.rt
 link constants src/elf/sections.rt
 link constants src/elf/symbols.rt
 link constants src/elf/build_id.rt
+link constants src/elf/frames.rt
 link constants src/contents.rt
 link constants src/section.rt
 link constants src/relink/image.rt
@@ -24,6 +25,7 @@ machine types src/lib.rt .*
 object folder compiler/backend/object
 object types src/symbol.rt .*
 object types src/relocation.rt .*
+object types src/code.rt Maker
 parts folder compiler/backend/x86/encode/parts
 parts types src/lib.rt .*
 runtime folder compiler/backend/runtime

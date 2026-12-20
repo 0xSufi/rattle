@@ -50,10 +50,12 @@
 //!                            arena")
 //! antt check --no-cache FILE|DIR
 //!                            … reading and writing nothing in the cache directory: everything is
-//!                            elaborated and checked in this run. Without the flag what the cache
-//!                            holds of unchanged text is taken ON TRUST, neither elaborated nor
-//!                            checked again (docs/packaging.md §4.3a); nf, type, report and info
-//!                            take it too
+//!                            elaborated and checked in this run. That is also what a run does
+//!                            when ANTT_CACHE_DIR names no directory: a cache is used only where
+//!                            it was asked for. With that variable set and without the flag, what
+//!                            the cache holds of unchanged text is taken ON TRUST, neither
+//!                            elaborated nor checked again (docs/packaging.md §4.3a); nf, type,
+//!                            report and info take it too
 //! antt check --allow-holes FILE|DIR
 //!                            … a surface declaration whose signature checks but whose body has
 //!                            holes is admitted BY ITS SIGNATURE, as a definition with no body,
@@ -152,7 +154,7 @@ fn usage_text(registry: NativeRegistry) -> String {
          recorded there, neither elaborated nor checked by the kernel in this run, and so is any unchanged declaration group installed from the cache's records (the\n\
          checked file's own, or a re-elaborated module's). So the INTEGRITY of the cache directory (artifacts and record packs: nobody but antt wrote them) is part of what the verdict rests on; the summary line and `antt report`'s \"trust\" say what was taken so.\n\
          --no-cache: antt uses no cache directory: it reads and writes nothing there, and elaborates and checks everything in this run.\n\
-         the cache directory: $ANTT_CACHE_DIR if it is an absolute path, else $XDG_CACHE_HOME/antt, else ~/.cache/antt. Any number of antt processes may use one directory at the same time: every file that holds results is written\n\
+         the cache directory: $ANTT_CACHE_DIR if it is an absolute path. With that variable unset, check, report, print, nf, type, info and tokens use no cache, as under --no-cache: set it to use one. lsp and interface alone then use $XDG_CACHE_HOME/antt, else ~/.cache/antt. Any number of antt processes may use one directory at the same time: every file that holds results is written\n\
          whole under a temporary name and then renamed into place, and carries checksums, against which whatever a process uses of the file is checked first, so a process never uses a half-written or damaged file (it redoes the work that file would have saved). So parallel checks, agents working side by side, and several containers that mount the one directory can all use it, and nothing needs setting to allow it. They save each other work only if they run the same antt executable or copies of it (antt goes by the build id the linker wrote into the file). Different executables sharing a directory get right results but save nothing: each ignores what the other wrote and replaces it with its own, so each redoes its work after the other has run; give each its own directory with $ANTT_CACHE_DIR. Do not copy the directory to give each process of one executable its own: a copy gains nothing and takes that much more disk. A file in the directory is named after its\n\
          module, <library>.<module>.oantt (a module whose name has over 128 bytes: long/<sha256 of its name>.oantt), wherever the module's source lies, so a copy of a project at another path finds what was cached for the first. The directory holds one file a module (and a second, in the folder without-holes, if runs with and without --allow-holes make different files): two trees whose texts of a module differ each redo that module, and what rests on it, after the other has run; give each its own directory. Whoever can write to the directory is taken at their word about what each\n\
          source file elaborates to (the kernel items antt builds from its text) and about whether that is well typed (with --no-cache nothing is taken from the directory). So share a directory only among users (or agents) whose results you would accept without checking them yourself.\n\
@@ -285,7 +287,7 @@ const FLAGS: [(&str, &str); 25] = [
     ),
     (
         "--no-cache",
-        "reads and writes nothing in the cache, and checks everything in this run; without it, what the cache holds of unchanged text is trusted",
+        "reads and writes nothing in the cache, and checks everything in this run; so does a run with ANTT_CACHE_DIR unset. With it set, what the cache holds of unchanged text is trusted",
     ),
     (
         "--allow-native-ext",
@@ -1131,7 +1133,7 @@ fn print_surface(
     }
     print_axioms(file, &checked.axioms_rested_on());
     let lines = std::cell::LazyCell::new(|| antt_elab::span::LineMap::new(src));
-    for (at, said) in antt_elab::report::axioms_not_accepted_in(checked) {
+    for (at, said) in antt_elab::report::axioms_not_accepted_in(checked, src) {
         let (l, c) = lines.line_col(src, at.start);
         say(format_args!("{file}:{l}:{c}: {AXIOM_NOT_ACCEPTED}: {said}"));
     }
@@ -1817,6 +1819,8 @@ fn run_project(
     // all the libraries in one session: a module is looked at once, however many of them reach it
     let (folder, opts) = (folder.flatten(), jobs.of(opts));
     let (stack, refusals_are_shown) = (opts.limits.stack, opts.carry.is_none());
+    // (asked again when the check is over: a link may go or turn meanwhile, and a library that lies inside at either time is held in full)
+    let outside = project.outside_dependencies();
     let checked = progress::shown("checking modules", |progress| {
         let opts = CheckOptions { progress, ..opts };
         antt_elab::session::check_project_below(&project, &present, folder.as_deref(), opts)
@@ -1838,7 +1842,7 @@ fn run_project(
             tell_where_names_are(|| Some(project.clone()), stack, modules);
             // (a library that is checked by its own folder is held in full, whoever wrote it)
             for lib in project.outside_dependencies() {
-                if only != Some(lib) {
+                if only != Some(lib) && outside.contains(&lib) {
                     (checked.session).count_by_use(&project.libraries[lib].name);
                 }
             }
@@ -3876,6 +3880,9 @@ fn report(file: &str, opts: CheckOptions) -> ExitCode {
     if !checked.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&checked.not_accepted);
     }
+    if !checked.filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&checked.filled_in);
+    }
     // said only where there is one: what `antt check` warns of beside "unused_use". It moves no verdict
     if !checked.header_warnings.is_empty() {
         doc["header_warnings"] = header_warnings_json(&checked.header_warnings, &span);
@@ -3928,6 +3935,18 @@ fn then_the_axioms(
 /// The whole names of `axioms`, as a JSON list.
 fn whole_names(axioms: &[antt_elab::session::RestedOn]) -> serde_json::Value {
     axioms.iter().map(|a| a.whole_name()).collect()
+}
+
+/// A report's `"axioms_not_written_out"`: those of `"axioms_not_accepted"` that the check names, each with the parts of its statement that antt
+/// filled in. A part's `start` and `end` are byte offsets in the text of the module that declares the axiom, where the first part of that kind stands.
+/// An axiom with no parts is one of whose declaration the run has no row.
+fn not_written_out(axioms: &[antt_elab::session::FilledAxiom]) -> serde_json::Value {
+    let part = |part: &antt_elab::session::FilledPart| serde_json::json!({"part": part.what.key(), "start": part.at.start, "end": part.at.end});
+    let one = |it: &antt_elab::session::FilledAxiom| {
+        let parts: Vec<_> = it.parts.iter().map(part).collect();
+        serde_json::json!({"axiom": it.axiom.whole_name(), "parts": parts})
+    };
+    axioms.iter().map(one).collect()
 }
 
 /// A report's `"trust"`, but for what it says of the items that came in on trust, which a file's report and a project's each say in their own way:
@@ -4222,6 +4241,9 @@ fn module_json(
     }
     if !m.not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&m.not_accepted);
+    }
+    if !m.filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&m.filled_in);
     }
     // said only where there is one: the declarations that rest on a definition whose body was refused
     let over_refused: Vec<serde_json::Value> = (m.decls.iter())
@@ -4539,6 +4561,15 @@ fn report_project(
         .collect();
     if !not_accepted.is_empty() {
         doc["axioms_not_accepted"] = whole_names(&Vec::from_iter(not_accepted));
+    }
+    // (each module that rests on such an axiom has it with the same parts: once)
+    let mut filled_in: Vec<_> = (session.modules.iter())
+        .flat_map(|m| m.filled_in.iter().cloned())
+        .collect();
+    filled_in.sort_by(|a, b| a.axiom.cmp(&b.axiom));
+    filled_in.dedup_by(|a, b| a.axiom == b.axiom);
+    if !filled_in.is_empty() {
+        doc["axioms_not_written_out"] = not_written_out(&filled_in);
     }
     let text = serde_json::to_string_pretty(&keys_sorted(doc)).expect("a JSON value serializes");
     // (line ends inside strings are escaped and only top-level keys are indented by two, so this text occurs once)
@@ -4902,7 +4933,7 @@ fn info_surface(
 ) -> antt_elab::ide::Surface {
     antt_elab::ide::Surface::on_stack(stack)
         .past_holes()
-        .with_cache(cache_opt(no_cache, None))
+        .with_cache(cache_opt(no_cache, None, Unasked::Off))
         .with_step_limit(step_limit)
         .with_natives(natives)
 }
@@ -5074,7 +5105,7 @@ fn fillings(
         at: at.map(|o| o as u32),
         limits: limits(stack, step_limit, None, None),
         natives,
-        cache: cache_opt(no_cache, None),
+        cache: cache_opt(no_cache, None, Unasked::Off),
         rounds: antt_elab::fillings::ROUNDS,
     };
     progress::checking(file, |_| antt_elab::fillings::answer_in(&asked, held))
@@ -5192,7 +5223,7 @@ fn lsp(registry: NativeRegistry, kernel: Option<kernel::Given>) -> ExitCode {
         // (no extension of its own, and the registry: each document's project file says which are enabled for it)
         let surface = antt_elab::ide::Surface::on_stack(stack)
             .past_holes()
-            .with_cache(cache_opt(false, None))
+            .with_cache(cache_opt(false, None, Unasked::Standing))
             .holding(antt_elab::session::Held::new(true).into())
             .with_natives(NativeSet::none_of(registry))
             .with_kernel(kernel);
@@ -5449,11 +5480,32 @@ fn jobs_or_default(jobs: Option<usize>) -> usize {
     })
 }
 
+/// What a command does about the cache when `ANTT_CACHE_DIR` names no directory.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Unasked {
+    /// No cache. The commands whose answers people act on: `check` and `report`, which give a
+    /// verdict, and `print`, `nf`, `type`, `info` and `tokens`. A cache is trusted, so such a run
+    /// takes one only where its user named the directory.
+    Off,
+    /// `$XDG_CACHE_HOME/antt`, else `$HOME/.cache/antt`. The commands that give no verdict and
+    /// are of little use cold: `lsp`, and `interface`, whose output is itself a kind of cache.
+    Standing,
+}
+
 /// The checked-module artifact cache (antt-elab `artifact.rs`; docs/packaging.md §4 "first
-/// form"): `$ANTT_CACHE_DIR`, else `$XDG_CACHE_HOME/antt`, else `$HOME/.cache/antt` — outside
-/// any working copy. `None` under `--no-cache` or when no directory can be named.
-fn cache_opt(no_cache: bool, jobs: Option<usize>) -> Option<antt_elab::session::Cache> {
+/// form"): `$ANTT_CACHE_DIR`; under [`Unasked::Standing`] else `$XDG_CACHE_HOME/antt`, else
+/// `$HOME/.cache/antt` — outside any working copy. `None` under `--no-cache` or when no directory
+/// is named.
+fn cache_opt(
+    no_cache: bool,
+    jobs: Option<usize>,
+    unasked: Unasked,
+) -> Option<antt_elab::session::Cache> {
     if no_cache {
+        return None;
+    }
+    // (a run that was not told to use a cache says nothing about one)
+    if unasked == Unasked::Off && std::env::var_os("ANTT_CACHE_DIR").is_none() {
         return None;
     }
     // (a process that finds no build id in its own executable cannot tell which build it is:
@@ -5473,18 +5525,20 @@ fn cache_opt(no_cache: bool, jobs: Option<usize>) -> Option<antt_elab::session::
     let dir = cache_dir(
         |k| std::env::var_os(k),
         |note| say(format_args!("antt: {note}")),
+        unasked,
     )?;
     Some(antt_elab::session::Cache { dir, threads })
 }
 
-/// The cache directory from the environment `var`: `$ANTT_CACHE_DIR`, else
-/// `$XDG_CACHE_HOME/antt`, else `$HOME/.cache/antt`; `None` when none of them names one. A
-/// variable that is set but EMPTY or RELATIVE names no directory and the next is tried (XDG's own
-/// rule; a relative path would put the cache inside whatever working copy the command runs in) —
-/// for `ANTT_CACHE_DIR`, which someone set on purpose, `note` is told so.
+/// The cache directory from the environment `var`: `$ANTT_CACHE_DIR`; under
+/// [`Unasked::Standing`] else `$XDG_CACHE_HOME/antt`, else `$HOME/.cache/antt`; `None` when none
+/// of them names one. A variable that is set but EMPTY or RELATIVE names no directory and the
+/// next is tried (XDG's own rule; a relative path would put the cache inside whatever working copy
+/// the command runs in) — for `ANTT_CACHE_DIR`, which someone set on purpose, `note` is told so.
 fn cache_dir(
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
     mut note: impl FnMut(&str),
+    unasked: Unasked,
 ) -> Option<std::path::PathBuf> {
     let absolute = |k: &str| -> Option<std::path::PathBuf> {
         let v = var(k).filter(|v| !v.is_empty())?;
@@ -5494,9 +5548,12 @@ fn cache_dir(
     if let Some(p) = absolute("ANTT_CACHE_DIR") {
         return Some(p);
     }
-    let fallback = absolute("XDG_CACHE_HOME")
-        .map(|d| d.join("antt"))
-        .or_else(|| absolute("HOME").map(|h| h.join(".cache/antt")));
+    let fallback = match unasked {
+        Unasked::Off => None,
+        Unasked::Standing => absolute("XDG_CACHE_HOME")
+            .map(|d| d.join("antt"))
+            .or_else(|| absolute("HOME").map(|h| h.join(".cache/antt"))),
+    };
     if let Some(v) = var("ANTT_CACHE_DIR") {
         let what = if v.is_empty() {
             "is empty".to_string()
@@ -5509,7 +5566,7 @@ fn cache_dir(
                 p.display()
             )),
             None => note(&format!(
-                "ANTT_CACHE_DIR {what}, so it is ignored; no cache directory — the cache is off"
+                "ANTT_CACHE_DIR {what}, so it is ignored; no cache directory — the cache is off (set it to an absolute path to use a cache)"
             )),
         }
     }
@@ -6071,7 +6128,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
         // states the limits it was made under and the extensions whose module its source imports, and
         // a run uses it when it has both)
         // (`jobs`: only a DIR has any)
-        let cache = cache_opt(no_cache, jobs);
+        let cache = cache_opt(no_cache, jobs, Unasked::Off);
         return match rest.as_slice() {
             [file] => {
                 let file = file.clone();
@@ -6146,7 +6203,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
                 natives,
                 axioms,
                 interfaces: antt_elab::interface::Taken::Unlinked,
-                cache: cache_opt(no_cache, jobs),
+                cache: cache_opt(no_cache, jobs, Unasked::Standing),
                 ..options_under(limits(stack, step_limit, memory_limit, asked))
             };
             interface(&dir, &to, opts, &Jobs(jobs_or_default(jobs)))
@@ -6195,7 +6252,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
                         interfaces,
                         natives,
                         axioms,
-                        cache: cache_opt(no_cache, jobs),
+                        cache: cache_opt(no_cache, jobs, Unasked::Off),
                         ..options_under(limits(stack, step_limit, memory_limit, asked))
                     },
                     &Jobs(jobs_or_default(jobs)),
@@ -6257,7 +6314,7 @@ fn command(kernel: Option<kernel::Given>) -> ExitCode {
                 interfaces,
                 natives,
                 axioms,
-                cache: cache_opt(no_cache, jobs),
+                cache: cache_opt(no_cache, jobs, Unasked::Off),
                 ..options_under(limits(stack, step_limit, memory_limit, asked))
             };
             let jobs = Jobs(jobs_or_default(jobs));
@@ -7064,7 +7121,7 @@ mod help_tests {
 
 #[cfg(test)]
 mod cache_dir_tests {
-    use super::cache_dir;
+    use super::{Unasked, cache_dir};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
@@ -7082,27 +7139,75 @@ mod cache_dir_tests {
     /// locations are tried; those are skipped silently when empty or relative.
     #[test]
     fn an_empty_or_relative_cache_variable_names_no_directory() {
+        let standing = Unasked::Standing;
         let mut notes = Vec::new();
-        let got = cache_dir(env(&[("ANTT_CACHE_DIR", "/c"), ("HOME", "/h")]), |n| {
-            notes.push(n.to_string())
-        });
+        let got = cache_dir(
+            env(&[("ANTT_CACHE_DIR", "/c"), ("HOME", "/h")]),
+            |n| notes.push(n.to_string()),
+            standing,
+        );
         assert_eq!(got, Some(PathBuf::from("/c")));
         assert!(notes.is_empty());
-        let got = cache_dir(env(&[("ANTT_CACHE_DIR", ""), ("HOME", "/h")]), |n| {
-            notes.push(n.to_string())
-        });
+        let got = cache_dir(
+            env(&[("ANTT_CACHE_DIR", ""), ("HOME", "/h")]),
+            |n| notes.push(n.to_string()),
+            standing,
+        );
         assert_eq!(got, Some(PathBuf::from("/h/.cache/antt")));
         assert_eq!(notes.len(), 1, "{notes:?}");
         let got = cache_dir(
             env(&[("ANTT_CACHE_DIR", "rel/dir"), ("XDG_CACHE_HOME", "/x")]),
             |n| notes.push(n.to_string()),
+            standing,
         );
         assert_eq!(got, Some(PathBuf::from("/x/antt")));
         assert_eq!(notes.len(), 2, "{notes:?}");
-        let got = cache_dir(env(&[("XDG_CACHE_HOME", ""), ("HOME", "h")]), |n| {
-            notes.push(n.to_string())
-        });
+        let got = cache_dir(
+            env(&[("XDG_CACHE_HOME", ""), ("HOME", "h")]),
+            |n| notes.push(n.to_string()),
+            standing,
+        );
         assert_eq!(got, None);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    /// A command that gives a verdict or an answer takes a cache only from `ANTT_CACHE_DIR`: with
+    /// that unset, empty or relative it has none, whatever `XDG_CACHE_HOME` and `HOME` hold, so a
+    /// folder that an earlier run or another program left under the home folder is never trusted.
+    #[test]
+    fn a_verdict_takes_no_cache_that_was_not_named() {
+        let off = Unasked::Off;
+        let mut notes = Vec::new();
+        let got = cache_dir(
+            env(&[("XDG_CACHE_HOME", "/x"), ("HOME", "/h")]),
+            |n| notes.push(n.to_string()),
+            off,
+        );
+        assert_eq!(got, None);
+        assert!(notes.is_empty(), "{notes:?}");
+        for unusable in ["", "rel/dir"] {
+            let got = cache_dir(
+                env(&[
+                    ("ANTT_CACHE_DIR", unusable),
+                    ("XDG_CACHE_HOME", "/x"),
+                    ("HOME", "/h"),
+                ]),
+                |n| notes.push(n.to_string()),
+                off,
+            );
+            assert_eq!(got, None, "{unusable:?}");
+        }
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes.iter().all(|n| n.contains("the cache is off")),
+            "{notes:?}"
+        );
+        let got = cache_dir(
+            env(&[("ANTT_CACHE_DIR", "/c"), ("HOME", "/h")]),
+            |n| notes.push(n.to_string()),
+            off,
+        );
+        assert_eq!(got, Some(PathBuf::from("/c")));
         assert_eq!(notes.len(), 2, "{notes:?}");
     }
 }
@@ -7200,7 +7305,7 @@ mod notes_json_tests {
     use super::{Kinds, notes_json};
     use antt_elab::report::{INTERNAL_NOTE, Note, NoteKind};
 
-    /// A note carries the name of its kind in the report's JSON, `"kind": "internal"`, if the kind has a name there: ten have, and a note of any
+    /// A note carries the name of its kind in the report's JSON, `"kind": "internal"`, if the kind has a name there: eleven have, and a note of any
     /// other kind has no `kind`. It goes by the note's kind and not by its words. Every note `antt report` writes goes through this function.
     #[test]
     fn a_note_carries_the_name_of_its_kind_if_that_has_one() {
@@ -7226,7 +7331,8 @@ mod notes_json_tests {
                 "waiting-term",
                 "waited-for",
                 "tactic-read-by-others",
-                "tactic-chose-data"
+                "tactic-chose-data",
+                "axiom-statement-is-filled-in"
             ]
         );
         // (what a host's tactic says is the tactic's, whatever its first word)

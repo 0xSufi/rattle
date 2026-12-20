@@ -2686,10 +2686,13 @@ pub enum NoteKind {
     TacticIdleEntry,
     /// The check of the written clauses has passed over `elim` expressions, since others nest too deep in them, or could not read a right side again.
     CasesNotChecked,
+    /// An axiom's statement has a part that its text leaves to antt ([`FilledIn`]): the note stands at the first part of its kind, and its words begin with
+    /// [`AXIOM_FILLED_IN_NOTE`]. A check does not accept such an axiom, though it is named ([`crate::session::ModuleReport::filled_in`]): the note is the mark that it goes by.
+    AxiomStatementFilledIn,
 }
 
 impl NoteKind {
-    pub const ALL: [NoteKind; 23] = [
+    pub const ALL: [NoteKind; 24] = [
         NoteKind::Internal,
         NoteKind::LargeSolution,
         NoteKind::SolvedLate,
@@ -2713,6 +2716,7 @@ impl NoteKind {
         NoteKind::TacticChoseData,
         NoteKind::TacticIdleEntry,
         NoteKind::CasesNotChecked,
+        NoteKind::AxiomStatementFilledIn,
     ];
 
     /// The kind's name in the two caches: each kind has one, and no two have the same ([`NoteKind::of_key`] reads it back).
@@ -2741,6 +2745,7 @@ impl NoteKind {
             NoteKind::TacticChoseData => "tactic-chose-data",
             NoteKind::TacticIdleEntry => "tactic-idle-entry",
             NoteKind::CasesNotChecked => "cases-not-checked",
+            NoteKind::AxiomStatementFilledIn => "axiom-statement-is-filled-in",
         }
     }
 
@@ -2749,7 +2754,7 @@ impl NoteKind {
         NoteKind::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
-    /// A note's `kind` in `antt report`, for the ten kinds that have one there; [`note_kind`] says what each is for. `None` for the others: the report gives
+    /// A note's `kind` in `antt report`, for the eleven kinds that have one there; [`note_kind`] says what each is for. `None` for the others: the report gives
     /// their notes with no `kind`.
     pub fn name(self) -> Option<&'static str> {
         match self {
@@ -2762,7 +2767,8 @@ impl NoteKind {
             | NoteKind::WaitingTerm
             | NoteKind::WaitedFor
             | NoteKind::TacticReadByOthers
-            | NoteKind::TacticChoseData => Some(self.key()),
+            | NoteKind::TacticChoseData
+            | NoteKind::AxiomStatementFilledIn => Some(self.key()),
             NoteKind::WithItsBlock
             | NoteKind::NotChecked
             | NoteKind::PatternRead
@@ -2794,10 +2800,13 @@ impl NoteKind {
 /// record for one that fits; `"implicit-binders"` for one that begins with [`IMPLICIT_BINDERS_NOTE`]; `"variable-like-a-constructor"` for one that begins with
 /// [`LIKE_A_CONSTRUCTOR_NOTE`], [`LIKE_A_DEFINITION_NOTE`] or [`AT_A_DEAR_TYPE_NOTE`], which is a warning ([`is_a_warning`]), so that a front end can label it; `"waiting-term"` for one that says what a metavariable stands for
 /// ([`waiting_note_text`]); `"waited-for"` for the one that stands at what such a term waits for ([`waited_for_text`]), so that a
-/// program has the place to act at as a span; `"tactic-read-by-others"` and `"tactic-chose-data"` by what follows the tactic's name, so that a host can refuse a term that a tactic chose.
+/// program has the place to act at as a span; `"tactic-read-by-others"` and `"tactic-chose-data"` by what follows the tactic's name, so that a host can refuse a term that a tactic chose;
+/// `"axiom-statement-is-filled-in"` for one that begins with [`AXIOM_FILLED_IN_NOTE`], so that a program sees why a named axiom is not accepted.
 pub fn note_kind(note: &str) -> Option<&'static str> {
     if note.starts_with(INTERNAL_NOTE) {
         Some("internal")
+    } else if note.starts_with(AXIOM_FILLED_IN_NOTE) {
+        Some("axiom-statement-is-filled-in")
     } else if note.starts_with(LARGE_SOLUTION_NOTE) {
         Some("large-solution")
     } else if note.starts_with(SOLVED_LATE_NOTE) {
@@ -2822,6 +2831,113 @@ pub fn note_kind(note: &str) -> Option<&'static str> {
 
 /// What follows the tactic's name in a note of the kind [`NoteKind::TacticChoseData`].
 pub const CHOSE_DATA_NOTE: &str = " has chosen a term of a type that is data";
+
+/// How a note of the kind [`NoteKind::AxiomStatementFilledIn`] begins. What the part is follows ([`FilledIn::words`]), and then a full stop.
+pub const AXIOM_FILLED_IN_NOTE: &str = "antt fills in a part of this axiom's statement here: ";
+
+/// A kind of part of an axiom's statement that its text leaves to antt. A check accepts an axiom by its name alone, and what antt fills in can
+/// differ from one run to another: by the order in which it unfolds, by a limit, by what is in scope. So the name of an axiom with such a part
+/// could stand for another statement, and no check accepts it.
+///
+/// Not among them: a level argument that is left out. A level is solved by an equation between levels, whose solution is the same up to the
+/// equality of levels however it is found. Nor a hole, with which a signature makes no axiom at all.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FilledIn {
+    /// a tactic's call, whose term the tactic finds
+    TacticCall,
+    /// an instance argument `⦃x⦄` that is left out and looked up
+    Instance,
+    /// an implicit argument `{x}` or an implicit field that is left out, or a part of the type that a constructor states for itself
+    ImplicitArgument,
+    /// a written `_`
+    Blank,
+    /// the type of a binder with no annotation, or of a term whose type nothing states
+    Type,
+    /// `unfold … in`, for which antt makes a constant
+    UnfoldIn,
+}
+
+impl FilledIn {
+    pub const ALL: [FilledIn; 6] = [
+        FilledIn::TacticCall,
+        FilledIn::Instance,
+        FilledIn::ImplicitArgument,
+        FilledIn::Blank,
+        FilledIn::Type,
+        FilledIn::UnfoldIn,
+    ];
+
+    /// A word for a program: `part` in `antt report`'s `axioms_not_written_out`.
+    pub fn key(self) -> &'static str {
+        match self {
+            FilledIn::TacticCall => "tactic-call",
+            FilledIn::Instance => "instance",
+            FilledIn::ImplicitArgument => "implicit-argument",
+            FilledIn::Blank => "blank",
+            FilledIn::Type => "type",
+            FilledIn::UnfoldIn => "unfold-in",
+        }
+    }
+
+    /// What the part is, as a note and a refusal name it.
+    pub fn words(self) -> &'static str {
+        match self {
+            FilledIn::TacticCall => "the term of a tactic's call",
+            FilledIn::Instance => "an instance argument that is left out and looked up",
+            FilledIn::ImplicitArgument => "an implicit argument that is left out",
+            FilledIn::Blank => "a blank `_`",
+            FilledIn::Type => "a type that is not written",
+            FilledIn::UnfoldIn => "the constant of an `unfold … in`",
+        }
+    }
+
+    /// How the text writes the part out.
+    pub fn to_write(self) -> &'static str {
+        match self {
+            FilledIn::TacticCall => "write the term in place of the call",
+            FilledIn::Instance => "name the instance, `f ⦃x = e⦄`",
+            FilledIn::ImplicitArgument => "give the argument by its name, `f {x = e}`",
+            FilledIn::Blank => "write the term in place of the `_`",
+            FilledIn::Type => {
+                "annotate the binder, `(x : A)`, or give the arguments that determine the type"
+            }
+            FilledIn::UnfoldIn => {
+                "state it with no `unfold … in`, over definitions that are marked `abbrev`"
+            }
+        }
+    }
+
+    /// The kind that a note of the kind [`NoteKind::AxiomStatementFilledIn`] tells of, read off its words.
+    pub fn of_a_note(words: &str) -> Option<FilledIn> {
+        let what = words.strip_prefix(AXIOM_FILLED_IN_NOTE)?;
+        let told = |it: &FilledIn| {
+            (what.strip_prefix(it.words())).is_some_and(|rest| rest.starts_with('.'))
+        };
+        FilledIn::ALL.into_iter().find(told)
+    }
+
+    /// The parts of this kind in what the refiner recorded.
+    pub(crate) fn of(what: antt_tree::made::FilledIn) -> FilledIn {
+        use antt_tree::made::FilledIn as Of;
+        match what {
+            Of::Call => FilledIn::TacticCall,
+            Of::Instance => FilledIn::Instance,
+            Of::Implicit => FilledIn::ImplicitArgument,
+            Of::Blank => FilledIn::Blank,
+            Of::Type => FilledIn::Type,
+            Of::Unfold => FilledIn::UnfoldIn,
+        }
+    }
+}
+
+/// The words of a note of the kind [`NoteKind::AxiomStatementFilledIn`], which stands at the first part of the kind `what`.
+pub fn axiom_filled_in_note(what: FilledIn) -> String {
+    format!(
+        "{AXIOM_FILLED_IN_NOTE}{}. An axiom is accepted by its name, and what antt fills in can differ from one run to another, so no check accepts this axiom while its statement leaves the part out. To have it accepted, {}",
+        what.words(),
+        what.to_write()
+    )
+}
 
 /// What follows the name in backquotes with which `note` begins; nothing if it begins otherwise.
 fn after_a_name(note: &str) -> &str {
@@ -6625,8 +6741,13 @@ pub fn unused_use_text(leaf: &str) -> String {
 pub const AXIOM_NOT_ACCEPTED: &str = "AxiomNotAccepted";
 
 /// The refusals of a file for the axioms that its check does not accept ([`crate::session::Checked::not_accepted`]): for each axiom, the first
-/// declaration that is it or rests on it, and the words.
-pub fn axioms_not_accepted_in(checked: &crate::session::Checked) -> Vec<(Span, String)> {
+/// declaration that is it or rests on it, and the words. `src`: the file's text, of which the places of its own axioms' parts are places.
+pub fn axioms_not_accepted_in(checked: &crate::session::Checked, src: &str) -> Vec<(Span, String)> {
+    let own_name = checked.module.as_deref().unwrap_or("");
+    let text_of = |module: &str| match module == own_name {
+        true => Some(src),
+        false => (checked.modules.iter().find(|m| m.name == module)).map(|m| &*m.src),
+    };
     let of = |axiom: &crate::session::RestedOn| {
         let own = checked.module.as_deref().unwrap_or("") == axiom.module;
         let whole = axiom.whole_name();
@@ -6643,10 +6764,12 @@ pub fn axioms_not_accepted_in(checked: &crate::session::Checked) -> Vec<(Span, S
             _ => format!(", on which {} rest", the_first_few(&names)),
         };
         let at = declared.or(users.first().copied());
-        (
-            at.map_or(Span::default(), |d| d.span),
-            not_accepted_text(&whole, &by),
-        )
+        let filled = checked.filled_in.iter().find(|it| it.axiom == *axiom);
+        let said = match filled {
+            Some(filled) => filled_in_text(filled, &by, (text_of(&axiom.module), own)),
+            None => not_accepted_text(&whole, &by),
+        };
+        (at.map_or(Span::default(), |d| d.span), said)
     };
     checked.not_accepted.iter().map(of).collect()
 }
@@ -6655,11 +6778,16 @@ pub fn axioms_not_accepted_in(checked: &crate::session::Checked) -> Vec<(Span, S
 pub fn axioms_not_accepted_among(modules: &[crate::session::ModuleReport]) -> Vec<String> {
     let mut by: std::collections::BTreeMap<&crate::session::RestedOn, Vec<&str>> =
         Default::default();
+    let mut filled: std::collections::BTreeMap<_, &crate::session::FilledAxiom> =
+        Default::default();
     for m in modules {
         for axiom in &m.not_accepted {
             by.entry(axiom).or_default().push(&m.name);
         }
+        // (each report that rests on the axiom has the same parts: those of the one row of its declaration)
+        filled.extend(m.filled_in.iter().map(|it| (&it.axiom, it)));
     }
+    let text_of = |module: &str| modules.iter().find(|m| m.name == module).map(|m| &*m.src);
     (by.into_iter())
         .map(|(axiom, mut modules)| {
             modules.sort_unstable();
@@ -6673,9 +6801,67 @@ pub fn axioms_not_accepted_among(modules: &[crate::session::ModuleReport]) -> Ve
                     the_first_few(&modules)
                 ),
             };
-            not_accepted_text(&axiom.whole_name(), &by)
+            match filled.get(axiom) {
+                Some(filled) => filled_in_text(filled, &by, (text_of(&axiom.module), false)),
+                None => not_accepted_text(&axiom.whole_name(), &by),
+            }
         })
         .collect()
+}
+
+/// How the refusal of an axiom goes on that the check names and does not accept ([`filled_in_text`]), after what rests on it.
+pub const AXIOM_NOT_WRITTEN_OUT: &str = ". The check names it as accepted, but its statement is not written out in full: antt fills in ";
+
+/// How the refusal of an axiom goes on that the check names, and of whose declaration the run has no row ([`crate::session::FilledAxiom::parts`]).
+pub const AXIOM_ROW_NOT_AT_HAND: &str = ". The check names it as accepted, but this run has no report of its declaration, by which it would know that the statement is written out in full: an axiom is accepted by its name only if antt fills in no part of its statement. Check the module that declares it in the same run";
+
+/// The words for the axiom `filled`, which the check names and still does not accept, because antt fills in parts of its statement; `by` says what
+/// rests on it. `src`: the text of the module that declares it, if the run has it, so that the places of the parts can be told by line and column;
+/// `own`: that module is the file that the refusal is a refusal of.
+fn filled_in_text(
+    filled: &crate::session::FilledAxiom,
+    by: &str,
+    (src, own): (Option<&str>, bool),
+) -> String {
+    let lines = src.map(|src| (src, LineMap::new(src)));
+    let placed = |at: Span| {
+        let (src, lines) = lines.as_ref()?;
+        let written = matches!(at.placed(), crate::span::Placed::Written);
+        let within = (at.start as usize) < src.len() && src.is_char_boundary(at.start as usize);
+        (written && within).then(|| {
+            let (line, column) = lines.line_col(src, at.start);
+            match own || filled.axiom.module.is_empty() {
+                true => format!(" at line {line}, column {column}"),
+                false => format!(
+                    " at line {line}, column {column} of the module `{}`",
+                    crate::names::shown(&filled.axiom.module)
+                ),
+            }
+        })
+    };
+    let parts: Vec<String> = (filled.parts.iter())
+        .map(|part| {
+            format!(
+                "{}{}",
+                part.what.words(),
+                placed(part.at).unwrap_or_default()
+            )
+        })
+        .collect();
+    let to_write: Vec<&str> = (filled.parts.iter().map(|part| part.what.to_write())).collect();
+    if parts.is_empty() {
+        return format!(
+            "this check does not accept the axiom `{}`{by}{AXIOM_ROW_NOT_AT_HAND}",
+            crate::names::shown(&filled.axiom.whole_name()),
+        );
+    }
+    format!(
+        "this check does not accept the axiom `{}`{by}{AXIOM_NOT_WRITTEN_OUT}{}. An axiom is accepted by its name, and what antt fills in can differ from one run to \
+         another, so the name of such an axiom does not say what is assumed. To have it accepted, write its statement out: {}",
+        crate::names::shown(&filled.axiom.whole_name()),
+        parts.join("; "),
+        to_write.join("; "),
+    )
 }
 
 /// The words for the axiom `whole`; `by` says what rests on it.
@@ -10196,10 +10382,10 @@ mod tests {
         assert_eq!(note_kind("internal: something broke"), Some("internal"));
     }
 
-    /// Each kind has a key of its own, which reads back as the kind. The ten kinds that `antt report` names have there the names that [`note_kind`] reads off the fixed first
+    /// Each kind has a key of its own, which reads back as the kind. The eleven kinds that `antt report` names have there the names that [`note_kind`] reads off the fixed first
     /// words, and one kind is a warning.
     #[test]
-    fn a_kind_of_note_has_a_key_of_its_own_and_ten_have_a_name_in_the_report() {
+    fn a_kind_of_note_has_a_key_of_its_own_and_eleven_have_a_name_in_the_report() {
         use super::{Note, NoteKind};
         for kind in NoteKind::ALL {
             assert_eq!(NoteKind::of_key(kind.key()), Some(kind));
@@ -10249,6 +10435,10 @@ mod tests {
                 NoteKind::TacticChoseData,
                 format!("`grind`{}", super::CHOSE_DATA_NOTE),
             ),
+            (
+                NoteKind::AxiomStatementFilledIn,
+                super::axiom_filled_in_note(super::FilledIn::Instance),
+            ),
         ];
         for (kind, words) in &fixed {
             assert_eq!(kind.name(), note_kind(words), "{words}");
@@ -10260,7 +10450,13 @@ mod tests {
                 .clone()
                 .all(|k| fixed.iter().any(|(kind, _)| *kind == k))
         );
-        assert_eq!(named.count(), 10);
+        assert_eq!(named.count(), 11);
+        // (the note of each kind of part reads back as that kind)
+        for what in super::FilledIn::ALL {
+            let words = super::axiom_filled_in_note(what);
+            assert_eq!(super::FilledIn::of_a_note(&words), Some(what), "{words}");
+        }
+        assert_eq!(super::FilledIn::of_a_note("antt fills in"), None);
         let warnings: Vec<_> = (NoteKind::ALL.into_iter())
             .filter(|k| k.is_a_warning())
             .collect();

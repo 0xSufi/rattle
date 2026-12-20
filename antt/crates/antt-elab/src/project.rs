@@ -240,6 +240,17 @@ pub(crate) fn what_is_at(p: &Path) -> Option<std::fs::FileType> {
     p.symlink_metadata().ok().map(|it| it.file_type())
 }
 
+/// Why the system can't say what stands at `p`, if it can't: a folder on the way is closed, the path is too long, or links go round or on for too long. [`what_is_at`] says
+/// the same of such a path as of one at which nothing lies, and something may lie there.
+pub(crate) fn cannot_look_at(p: &Path) -> Option<String> {
+    let why = match p.symlink_metadata() {
+        // (the link is seen, and what it leads to is not)
+        Ok(it) if it.is_symlink() => p.metadata().err()?,
+        it => it.err()?,
+    };
+    (!nothing_is_there(&why)).then(|| format!("antt cannot look at {}: {why}", p.display()))
+}
+
 /// What a check goes by at a path: what stands there, of a folder only whether it is a link; and whether a link leads to a file.
 type Stood = (Option<std::fs::FileType>, bool);
 
@@ -276,6 +287,12 @@ impl Looked {
         let look = &mut |at: &Path| self.at(name, at);
         let path = project.path_by(&project.module_named(name)?, look)?;
         Some(look(&path).is_some())
+    }
+
+    /// Why it can't be told whether the module `name` has a file, or which one, if it can't. Only where the file isn't seen, or its second place is closed to a look.
+    pub(crate) fn a_file_is_out_of_sight(&self, name: &str, project: &Project) -> Option<String> {
+        let module = project.module_named(name)?;
+        project.out_of_sight(&module, &mut |at| self.at(name, at))
     }
 
     /// Notes what `other` has noted.
@@ -769,13 +786,31 @@ impl Project {
         [folder.with_extension("antt"), inside]
     }
 
-    /// That both places have a file for `m`, if they do. (One behind a link to a folder is none.)
+    /// Why one of the two places for the file of `m` can't be looked at, if one can't. Something may lie there: the module's file, or a second one.
+    pub(crate) fn out_of_sight(&self, m: &ModuleRef, look: &mut Look<'_>) -> Option<String> {
+        let src = self.libraries[m.library].src()?;
+        let places = match m.name.is_empty() {
+            true => vec![src.join(format!("{ROOT_FILE}.antt"))],
+            false => Self::places_below(src, &m.name).to_vec(),
+        };
+        let mut unseen = places.iter().filter(|at| look(at).is_none());
+        unseen.find_map(|at| cannot_look_at(at))
+    }
+
+    /// That both places have a file for `m`, if they do, or that the second can't be looked at. (One behind a link to a folder is none.)
     pub(crate) fn has_two_files(&self, m: &ModuleRef, look: &mut Look<'_>) -> Option<String> {
         let src = self.libraries[m.library]
             .src()
             .filter(|_| !m.name.is_empty())?;
         let [beside, inside] = Self::places_below(src, &m.name);
-        let both = look(&beside).is_some() && look(&inside).is_some();
+        let one = look(&beside).is_some();
+        if one
+            && look(&inside).is_none()
+            && let Some(why) = cannot_look_at(&inside)
+        {
+            return Some(format!("it may have a second file: {why}"));
+        }
+        let both = one && look(&inside).is_some();
         (both && !look(inside.parent()?).is_some_and(|it| it.is_symlink())).then(|| {
             let (beside, inside) = (beside.display(), inside.display());
             format!(
@@ -989,10 +1024,11 @@ impl Project {
             resolved(&self.file).with_file_name(""),
         ];
         let outside = |l: &Library| {
+            // (one that leads nowhere now may have led inside)
+            let real = |src: &Path| std::fs::canonicalize(src).ok();
             l.src().is_some_and(|src| {
-                let leads_to = resolved(src);
                 !normalize(src).starts_with(folder)
-                    && !on_disk.iter().any(|folder| leads_to.starts_with(folder))
+                    && real(src).is_some_and(|real| !on_disk.iter().any(|it| real.starts_with(it)))
             })
         };
         let mut listed = vec![false; self.libraries.len()];
@@ -1522,6 +1558,40 @@ mod tests {
         assert_eq!(read(r#"{"name":"a","mounts":{}}"#).unread_note(), None);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    /// Row E291. A library that a link brings into the project's folder is held in full, also once the link has gone: a path that leads nowhere does not show that the library lies
+    /// outside. One that does lie outside stays outside.
+    #[cfg(unix)]
+    #[test]
+    fn a_library_whose_link_has_gone_does_not_count_as_outside() {
+        let dir = std::env::temp_dir().join(format!("antt-gone-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (folder, project) in [
+            (
+                "top",
+                r#"{"name": "top", "mounts": {"a": "../alias", "far": "../far"}}"#,
+            ),
+            ("top/in", r#"{"name": "a"}"#),
+            ("far", r#"{"name": "far"}"#),
+        ] {
+            let folder = dir.join(folder);
+            std::fs::create_dir_all(folder.join("src")).unwrap();
+            std::fs::write(folder.join("src/Lib.antt"), "").unwrap();
+            std::fs::write(folder.join(PROJECT_FILE), project).unwrap();
+        }
+        let link = dir.join("alias");
+        std::os::unix::fs::symlink(dir.join("top/in"), &link).unwrap();
+        let p = Project::read(&dir.join("top").join(PROJECT_FILE)).unwrap();
+        let outside = || -> Vec<String> {
+            let all = p.outside_dependencies();
+            all.iter().map(|&k| p.libraries[k].name.clone()).collect()
+        };
+        let with_the_link = outside();
+        std::fs::remove_file(&link).unwrap();
+        let without = outside();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!([with_the_link, without], [["far"], ["far"]]);
     }
 
     /// Libraries with declared dependencies (docs/packaging.md §2.2): an import whose first

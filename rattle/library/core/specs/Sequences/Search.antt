@@ -18,6 +18,12 @@ abbrev pub Computes {𝓁} :
     {F A R : Type 0} (post : F → RefValue A → R → F → Type 𝓁) → F → (A → R) → Type 𝓁
 Computes post closure function = EachCall post closure λ x result. result ≡ function x.now
 
+-- The same, for a closure of two references.
+abbrev pub ComputesPair {𝓁} :
+    {F A R : Type 0} (post : F → RefValue A × RefValue A → R → F → Type 𝓁) → F → (A → A → R) → Type 𝓁
+ComputesPair post closure function =
+    EachCall post closure λ two result. result ≡ function two.0.now two.1.now
+
 mod _ {A : Type 0} where
   abbrev pub AllBefore : List A → (end : ℕ) → (A → Type 0) → Type 0
   AllBefore list end P = (i : ℕ) (x : A) → i < end → HasAt list i x → P x

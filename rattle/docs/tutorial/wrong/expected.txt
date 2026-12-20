@@ -1,0 +1,33 @@
+error: `fare` has goals that its tactic doesn't prove
+ --> docs/tutorial/wrong/src/lib.rt:5:1
+  |
+5 | pub fn fare(price: u32, discount: u32) -> u32
+  | ^
+      this-call : ThisCall
+      args : { price : ℕ; discount : ℕ; }
+      ranges : { price : args.price < (2 ^ 32); discount : args.discount < (2 ^ 32); }
+      if-discount-price : { is : args.discount < args.price; }
+      -- no longer known: if-discount-price
+      if-discount-price : { value : ℕ; branch :
+      | inl way
+        if-discount-price : { is : args.discount < args.price; }
+        value-is : if-discount-price.value ≡ args.price - args.discount
+      | inr way
+        if-discount-price : { is : args.price ≤ args.discount; }
+        value-is : if-discount-price.value ≡ 0
+      }
+      ranges-if-discount-price : { value : if-discount-price.value < (2 ^ 32); }
+    goal returns, line 8 : ⟦result + discount ≡ price⟧ where price = args.price, discount = args.discount, result = if-discount-price.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.wrong.contracts.fare-ensures-as-written {𝓁} record {} known.this-call known.args.price known.args.discount known.if-discount-price.value`
+      -- at `known.args.discount` = `1`, `known.args.price` = `0`, `known.if-discount-price.value` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.wrong.crate.needs use fare-returns-goal
+      pub fare-returns {𝓁} : fare-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      fare-returns known = grind_qf
+
+found 1 error

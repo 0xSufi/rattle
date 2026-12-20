@@ -241,6 +241,11 @@ pub(crate) fn of(
                 |root: &&String| root.contains('.') && module.starts_with(&format!("{root}."));
             let its_own = || Interface::read(&file, false).map_or(true, |it| it.root == module);
             if !has_a_file(&module) && is_named(&module) {
+                // (its text may lie where antt can't look, and an interface stands for no text that is there)
+                if let Some(why) = looked.a_file_is_out_of_sight(&module, project) {
+                    let file = file.display();
+                    return Err(format!("{file} may stand for no text that is there: {why}"));
+                }
                 files.insert(file, Some(module));
             } else if writes.iter().any(below) && its_own() {
                 let file = file.display();

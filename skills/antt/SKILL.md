@@ -32,7 +32,7 @@ antt fmt src/Foo.antt                   # format, sort imports
 3. Read the first sentence of a refusal: it mostly says what to write, such as a `use` line, an `unfolding` line or a missing clause.
 4. Finish with `antt check src`. A check of `src/Lib.antt` skips the children that it does not import.
 
-Exit status: 0 accepted, 1 refused, 2 wrong call, 3 a limit was met. A `Parse` or `Layout` error voids the whole file and hides every other error, so fix it first. The cache is trusted; for a verdict on someone else's text, add `--no-cache` and read `antt print --standalone FILE THEOREM`.
+Exit status: 0 accepted, 1 refused, 2 wrong call, 3 a limit was met. A `Parse` or `Layout` error voids the whole file and hides every other error, so fix it first. A cache is used only where `ANTT_CACHE_DIR` names one, and is then trusted; for a verdict on someone else's text, leave that variable unset or add `--no-cache`, and read `antt print --standalone FILE THEOREM`.
 
 In a Rattle crate there is no project file: `bazel run //PACKAGE:NAME.dev` stands for `antt check --allow-holes`, and the step limit can't be raised. The `rattle` skill has the rest.
 
@@ -166,7 +166,7 @@ Prefer the native one. Match on `zero` and `suc n` in both. Write an index as `s
 | `variable`, `section` | `mod _ {A : Type 0} (f : A → A) where`, indented |
 | `termination_by` | structural recursion only: add fuel, or `WellFounded.fix` |
 | `example`, `theorem`, `def` | a named signature, then clauses |
-| `postulate` | `axiom`, refused unless the project lists it under `"axioms"` |
+| `postulate` | `axiom`, refused unless the project lists it under `"axioms"`; a listed axiom is accepted only if its statement leaves nothing to AnTT: no tactic, no `_`, no `unfold … in`, each implicit argument given as `{x = e}` and each instance as `⦃x = e⦄` |
 
 Slips that AnTT may accept with another meaning:
 

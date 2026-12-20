@@ -1,0 +1,41 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- From a bound on `main`'s stack to what an executable shows.
+
+from Prim.Native.Nat use ℕ
+from RattleBehavior.Behavior use
+    Behavior, Explanation, HangingCalls, Shows, Source, Status, has_aborted, has_exited,
+    has_returned, is_deadlocked, is_running, overflowed, status_for
+from RattleLanguage.Syntax use user_abort
+from RattleMachine.Machine use Outcome, State, halted
+from RattleStack.Fits use TakesAtMost
+from RattleStack.Ledger use KeepsRoom, Sizes
+from RattleStack.Proofs.Runs use HasNotRunOut, never_runs_out
+from std.Path use refl, subst, ◌≡◌
+
+-- A state that shows as an overflow was halted by something other than a panic.
+no_overflow : {state : State} {status : Status} {trace : _}
+    → Shows state status trace
+    → ((outcome : Outcome) (events : _) → state ≡ halted outcome events → HasNotRunOut outcome)
+    → status ≡ overflowed
+    → ⊥
+no_overflow is_running _ same = absurd (cc only same)
+no_overflow (is_deadlocked _) _ same = absurd (cc only same)
+no_overflow has_returned _ same = absurd (cc only same)
+no_overflow (has_exited _ _ _ _) _ same = absurd (cc only same)
+no_overflow (has_aborted {kind} {trace}) ended same =
+    let panicked : kind ≡ user_abort = ended _ trace refl in
+    absurd (cc only (subst (λ it. status_for it ≡ overflowed) panicked same))
+
+pub never_overflows : (source : Source) (sizes : Sizes) (stack_bytes : ℕ)
+    → TakesAtMost source.program sizes stack_bytes source.main
+    → (may_hang : HangingCalls) (behavior : Behavior)
+      (explanation : Explanation source may_hang behavior)
+    → KeepsRoom sizes stack_bytes explanation.run
+    → (time : ℕ) → (behavior time).status ≡ overflowed
+    → ⊥
+never_overflows source sizes stack_bytes takes _ _ explanation keeps time =
+    no_overflow (explanation.explains time).0 (
+      never_runs_out source.program sizes stack_bytes source.main takes explanation.run _
+        explanation.starts.1 keeps (explanation.clock time))

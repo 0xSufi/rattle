@@ -48,6 +48,8 @@ pub struct Image {
     /// Where `.symtab` and `.strtab` are in the file.
     entries: u64,
     names: u64,
+    /// Where the file has the size of `.debug_frame`.
+    frames_size: u64,
     build_id: u64,
     patches: Vec<Patch>,
 }
@@ -103,6 +105,7 @@ impl Image {
     pub fn new(objects: &[Object], layout: &Layout<'_>, file: &Rope) -> Option<Self> {
         // The first run has the whole link's build id, and both tables begin with a null entry.
         let mut image = Image::empty(layout, hash(0, file.runs().first()?.parts().0));
+        image.frames_size = elf::frames_size_offset(file.len() as u64);
         let mut next = Cursor {
             entry: Entry { index: 1, name: 1 },
             pointer: layout.sizes().start(Section::Pointers),
@@ -130,6 +133,7 @@ impl Image {
             unused_word: 0,
             entries: layout.sizes().start(Section::Bss),
             names: 0,
+            frames_size: 0,
             build_id,
             patches: Vec::new(),
         }
@@ -396,10 +400,15 @@ impl Image {
         }
     }
 
-    /// The patches so far, with one that gives the executable a new build id.
+    /// The patches so far, with one that gives the executable a new build id, and one that empties
+    /// `.debug_frame`, which describes the code from before them.
     pub fn take_patches(&mut self) -> Vec<Patch> {
         let mut patches = std::mem::replace(&mut self.patches, Vec::new());
         if !patches.is_empty() {
+            patches.push(Patch {
+                offset: self.frames_size,
+                bytes: vec![0; 8],
+            });
             self.build_id = hash_all(self.build_id, patches.as_slice());
             patches.push(Patch {
                 offset: BUILD_ID_VALUE_OFFSET,

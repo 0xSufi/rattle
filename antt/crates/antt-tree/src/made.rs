@@ -437,6 +437,35 @@ pub enum Dead {
     TubeInAFace,
 }
 
+/// A part of an axiom's statement that its text leaves to antt. A check accepts an axiom by its name, and what antt fills in can differ from
+/// one run to another, so the name of such an axiom could stand for another statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FilledIn {
+    /// a tactic's call, whose term the tactic finds
+    Call,
+    /// an omitted `⦃x⦄` argument, which is looked up among the instances
+    Instance,
+    /// an omitted `{x}` argument or implicit field, or a part of the type that a constructor states for itself
+    Implicit,
+    /// a written `_`
+    Blank,
+    /// the type of a binder, or of a term whose check waits, that is not written
+    Type,
+    /// `unfold … in`, whose constant is made for the text
+    Unfold,
+}
+
+impl FilledIn {
+    pub const ALL: [FilledIn; 6] = [
+        FilledIn::Call,
+        FilledIn::Instance,
+        FilledIn::Implicit,
+        FilledIn::Blank,
+        FilledIn::Type,
+        FilledIn::Unfold,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKind {
     /// a pattern's variable may be spelled like a constructor of its type, which is a data type
@@ -454,6 +483,9 @@ pub enum NoteKind {
     SignatureNotAdmitted,
     /// the cases of this `elim` were not put to the kernel, since too many others nest in it (s6 §6.8)
     NestNotChecked,
+    /// At the first part of this kind that the statement of the group's axiom leaves to antt: one note for each kind that it has. In a
+    /// parameter of a `mod _` block the part stands outside the group's text, and the note stands at the axiom's name.
+    AxiomStatementFilledIn(FilledIn),
     /// a tactic's, by its number in [`Made::remarks`]
     Tactic(u32),
     /// of a call; `of` names its tactic first

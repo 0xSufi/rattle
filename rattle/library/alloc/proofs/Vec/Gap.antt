@@ -5,17 +5,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Gap {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Calls use Reaches, at_start, called
 from Rattle.core.specs.Traits.Clone use Appends, AreClones, Relation, or_itself
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_same, drop_at, has_some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_drop, at_end, at_set_same, at_take, drop_at, has_some
 from Rattle.core.specs.Unsafe.Slot use filled
-from Rattle.alloc.crate.invariants.Vec {𝓁} use run_count
+from Rattle.alloc.crate.invariants.Vec {𝓁} use DedupsAs, run_count
+use Rattle.alloc.crate.closures as closures
 use Rattle.alloc.crate.needs {𝓁} as needs
 from Rattle.alloc.crate.proofs.Vec.Slots use
-    are_full, contents_filled, full_at, is_filled, run_after, run_append, run_around, run_empty,
-    run_first, run_is, run_moved, run_same, run_set, run_split, runs
+    are_full, at_last, contents_filled, full_at, is_filled, run_after, run_append, run_around,
+    run_empty, run_first, run_is, run_last, run_moved, run_put, run_same, run_set, run_split, runs,
+    set_halves
 from Rattle.alloc.specs.Lemmas.Clearing use clears_next, find_next
+from Rattle.alloc.specs.Lemmas.Rules use set_again
+from Rattle.alloc.specs.Lists use ComparesKeys, DecidedBy, KeyedBy, dedup_onto, repeats
 from Rattle.alloc.specs.Retaining {𝓁} use RetainsChanged
-from Rattle.alloc.specs.Runs use HasRuns, run
+from Rattle.alloc.specs.Runs use HasRuns, Runs, run
 from Rattle.alloc.specs.Vec use Retains
 from RattleOwnership.References use MutValue, RefValue
 from native.List use
@@ -73,6 +79,56 @@ vec-gap-impl-Gap-T-A-first_mut-returns-clause-writes_back _ known =
     grind (run_first it.slots it.start it.end lent.old grind grind,
       run_first (set it.slots it.start new) it.start it.end lent.new (at_set_same it.slots it.start new grind) grind,
       run_set it.slots it.start new (it.start + 1) it.end)
+
+mod _ {A : Type 0} where
+  set_last : (front : List A) (x y : A) (last : ℕ) → last ≡ length front → set (front ++ [ x ]) last y ≡ front ++ [ y ]
+  set_last front x y last e = ap (λ i. set (front ++ [ x ]) i y) e ∙ go front
+    where
+      go : (list : List A) → set (list ++ [ x ]) (length list) y ≡ list ++ [ y ]
+      go [] = refl
+      go (z ∷ rest) = ap (λ it. z ∷ it) (go rest)
+
+  -- A write to the last slot of one run and to the first of the next.
+  write_around : (s : List (Option A)) (kept start end : ℕ) (x y : A)
+      → 0 < kept × kept ≤ start × start < end × end ≤ length s
+      → (run (set (set s (kept - 1) (some x)) start (some y)) 0 kept ≡ run s 0 (kept - 1) ++ [ x ])
+        × (run (set (set s (kept - 1) (some x)) start (some y)) start end ≡ y ∷ run s (start + 1) end)
+  write_around s kept start end x y (some_kept, apart, some_left, inside) =
+      let once = set s (kept - 1) (some x) in
+      (run_set once start (some y) 0 kept omega (λ _. omega)
+          ∙ run_put s (kept - 1) x 0 kept omega omega omega,
+        run_first (set once start (some y)) start end y (at_set_same once start (some y) (grind lengths)) omega
+          ∙ ap (λ it. y ∷ it)
+            (run_set once start (some y) (start + 1) end omega (λ h. absurd (omega only h))
+              ∙ run_set s (kept - 1) (some x) (start + 1) end omega λ h. absurd omega))
+
+pub vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-next :
+    needs.vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-next-goal
+vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-next _ known =
+    let it = known.fields_of-self in
+    let next = known.get_mut.result in
+    let last = known.get_mut-2.result in
+    let found : get_elem? it.slots it.start ≡ some (some next.old) = grind (runs, at_drop it.slots it.start) in
+    let halves = set_halves it.slots it.start (it.kept - 1) (some last.new) (some next.new) grind grind in
+    grind (run_first it.slots it.start it.end next.old found grind, halves,
+      (write_around it.slots it.kept it.start it.end last.new next.new (grind, grind, grind, grind)).1)
+
+pub vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-kept :
+    needs.vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-kept-goal
+vec-gap-impl-Gap-T-A-neighbors_mut-returns-clause-kept _ known =
+    let it = known.fields_of-self in
+    let next = known.get_mut.result in
+    let last = known.get_mut-2.result in
+    let end = it.kept - 1 in
+    let found : get_elem? it.slots end ≡ some (some last.old) =
+      grind (runs, at_take it.slots it.start end) in
+    let front = run it.slots 0 end in
+    let whole = run_last it.slots 0 end it.kept last.old found omega grind in
+    let len : length front + 1 ≡ it.kept = grind (lengths, whole) in
+    let halves = set_halves it.slots it.start end (some last.new) (some next.new) grind grind in
+    (grind (whole, at_last front last.old end grind),
+      grind (whole, halves, set_last front last.old last.new end grind,
+        (write_around it.slots it.kept it.start it.end last.new next.new (grind, grind, grind, grind)).0))
 
 pub vec-gap-run-values-requires : needs.vec-gap-run-values-requires-goal
 vec-gap-run-values-requires _ known =
@@ -508,6 +564,125 @@ vec-removing-deduped-tight-init _ known =
     let elements = known.args.elements in
     let (first, found) = has_some elements 0 grind in
     grind (lengths, drop_at elements 0 found)
+
+mod _ {F A : Type 0} (post : F → MutValue A × MutValue A → Bool → F → Type 𝓁) (start : F) (elements : List A) where
+  -- The closure compared the first that is left with the latest that was kept, and the first was then kept or dropped.
+  one_compared : {state next : F} (gap new : Runs A) (two : MutValue A × MutValue A) (is_same : Bool)
+      → DedupsAs post start state elements gap
+      → post state two is_same next
+      → gap.middle ≡ two.0.old ∷ drop 1 gap.middle
+      → get_elem? gap.front (length gap.front - 1) ≡ some two.1.old
+      → let written = set gap.front (length gap.front - 1) two.1.new in
+      new.front ≡ cond is_same written (written ++ [ two.0.new ])
+      → new.middle ≡ drop 1 gap.middle
+      → DedupsAs post start next elements new
+  one_compared gap new two is_same (reached, leads) gave is_middle is_last is_front is_rest =
+      (called _ _ _ _ reached gave, λ test decided.
+        let (is_test, same_next, same_kept) = decided _ _ _ _ reached gave in
+        let last = length gap.front - 1 in
+        let same : set gap.front last two.1.new ≡ gap.front =
+          ap (set gap.front last) same_kept ∙ set_again gap.front last two.1.old is_last in
+        let chosen : repeats test two.0.old (get_elem? gap.front last) ≡ is_same =
+          ap (repeats test two.0.old) is_last ∙ sym is_test in
+        let front : new.front ≡ cond (repeats test two.0.old (get_elem? gap.front last)) gap.front
+              (gap.front ++ [ two.0.old ]) =
+          grind only (is_front, same, chosen, same_next) in
+        (λ i. dedup_onto test (front i) (is_rest i)) ∙ sym (ap (dedup_onto test gap.front) is_middle)
+        ∙ leads test decided)
+
+pub vec-removing-deduped_by-tight-init : needs.vec-removing-deduped_by-tight-init-goal
+vec-removing-deduped_by-tight-init _ known =
+    let elements = known.args.elements in
+    let (first, found) = has_some elements 0 grind in
+    (grind lengths, (at_start, λ test _. grind (append-nil, drop_at elements 0 found)))
+
+pub vec-removing-deduped_by-tight-preserved : needs.vec-removing-deduped_by-tight-preserved-goal
+vec-removing-deduped_by-tight-preserved g known =
+    let it = known.tight in
+    let asked = known.neighbors_mut-next in
+    (grind lengths,
+      one_compared g.F-FnMut.post known.args.is_same known.args.elements it.gap known.borrow-pass_first-2.new
+        asked.result false it.invariant.1 (rw (← known.if-is_same.is) known.is_same.ensures.value)
+        asked.ensures.next.0 asked.ensures.kept.0 grind grind)
+
+pub vec-removing-deduped_by-loose-init : needs.vec-removing-deduped_by-loose-init-goal
+vec-removing-deduped_by-loose-init g known =
+    let it = known.tight in
+    elim known.after-tight.branch [
+      | inl way ↦
+          let asked = way.neighbors_mut-next in
+          (grind lengths,
+            rw (way.is_same-is, way.gap-is) (
+              one_compared g.F-FnMut.post known.args.is_same known.args.elements it.gap
+                way.borrow-drop_first.new asked.result true it.invariant.1
+                (rw (← way.if-is_same.is) way.is_same.ensures.value) asked.ensures.next.0
+                asked.ensures.kept.0 grind grind))
+      | inr way ↦ (grind lengths, rw (way.is_same-is, way.gap-is) it.invariant.1)
+    ]
+
+pub vec-removing-deduped_by-loose-preserved : needs.vec-removing-deduped_by-loose-preserved-goal
+vec-removing-deduped_by-loose-preserved g known =
+    let it = known.loose in
+    let asked = known.neighbors_mut-next-2 in
+    elim known.if-is_same-2.branch [
+      | inl way ↦ (grind lengths,
+          rw way.gap-is (
+            one_compared g.F-FnMut.post known.args.is_same known.args.elements it.gap
+              way.borrow-drop_first-then-is_same.new asked.result true it.invariant.1
+              (rw (← way.if-is_same-2.is) known.is_same-2.ensures.value) asked.ensures.next.0
+              asked.ensures.kept.0 grind grind))
+      | inr way ↦ (grind lengths,
+          rw way.gap-is (
+            one_compared g.F-FnMut.post known.args.is_same known.args.elements it.gap
+              way.borrow-move_first.new asked.result false it.invariant.1
+              (rw (← way.if-is_same-2.is) known.is_same-2.ensures.value) asked.ensures.next.0
+              asked.ensures.kept.0 grind grind))
+    ]
+
+pub vec-removing-deduped_by-returns : needs.vec-removing-deduped_by-returns-goal
+vec-removing-deduped_by-returns _ known test decided =
+    let it = known.loose in
+    let none_left : it.gap.middle ≡ [] = (length-eq-zero_iff it.gap.middle).0 grind in
+    let leads = it.invariant.1.1 test decided in
+    let done : dedup_onto test it.gap.front [] ≡ dedup_onto test [] known.args.elements =
+      ap (dedup_onto test it.gap.front) (sym none_left) ∙ leads in
+    grind (append-nil, done)
+
+mod _ {C F A K : Type 0} (post : F → MutValue A → K → F → Type 𝓁) (eq : K → K → Bool) (held : C → F) where
+  -- Each call of the closure is two calls of the one that it holds.
+  abbrev CallsTwice : (compares : C → MutValue A × MutValue A → Bool → C → Type 𝓁) → Type 𝓁
+  CallsTwice compares =
+      (before : C) (two : MutValue A × MutValue A) (answer : Bool) (after : C)
+      → compares before two answer after
+      → ComparesKeys post eq (held before) two answer (held after)
+
+  key_calls : {compares : C → MutValue A × MutValue A → Bool → C → Type 𝓁} {start it : C}
+      → CallsTwice compares
+      → Reaches compares start it
+      → Reaches post (held start) (held it)
+  key_calls _ at_start = at_start
+  key_calls calls (called before two answer after reached gave) =
+      let (_, _, _, one, other, _) = calls before two answer after gave in
+      called _ _ _ _ (called _ _ _ _ (key_calls calls reached) one) other
+
+  keys_decide : {compares : C → MutValue A × MutValue A → Bool → C → Type 𝓁} {start : C} (part : A → K)
+      → KeyedBy post (held start) part
+      → CallsTwice compares
+      → DecidedBy compares start (λ x latest. eq (part x) (part latest))
+  keys_decide part keyed calls before two answer after reached gave =
+      let (first, second, between, one, other, is_answer) = calls before two answer after gave in
+      let so_far = key_calls calls reached in
+      let (is_first, first_stays) = keyed _ _ _ _ so_far one in
+      let (is_second, second_stays) = keyed _ _ _ _ (called _ _ _ _ so_far one) other in
+      (is_answer ∙ (λ i. eq (is_first i) (is_second i)), first_stays, second_stays)
+
+pub vec-removing-impl-Vec-T-A-dedup_by_key-returns :
+    needs.vec-removing-impl-Vec-T-A-dedup_by_key-returns-goal
+vec-removing-impl-Vec-T-A-dedup_by_key-returns g known part keyed =
+    let held = λ (it : closures.vec-removing-impl-Vec-T-A-dedup_by_key-closure-1-Value
+        g.T.Value g.A.Value g.K.Value g.F.Value (MutValue g.F.Value)). it.key_of.old in
+    known.dedup_by.ensures.value (λ x latest. g.K-PartialEq.eq (part x) (part latest))
+      (keys_decide g.F-FnMut.post g.K-PartialEq.eq held part keyed λ _ _ _ _ gave. gave.lower)
 
 -- ---- Filling
 

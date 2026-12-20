@@ -1333,7 +1333,11 @@ impl Builder<'_> {
 
     pub fn name(&mut self, bytes: &[u8]) -> Name {
         let word = |bytes: &[u8]| bytes.iter().rev().fold(0, |w, &b| w << 8 | u32::from(b));
-        match (bytes.len() as u32, bytes.split_at(bytes.len().min(4))) {
+        // (a name of 4 GiB or more is refused before its length is looked at: cut to 32 bits, it would be a short name of its first bytes)
+        match (
+            crate::limit::narrow(bytes.len()),
+            bytes.split_at(bytes.len().min(4)),
+        ) {
             (n @ ..4, (a, _)) => return Name(self.leaf(0, BYTES, 0, [n, word(a), 0], 2)),
             (n @ ..8, (a, b)) => return Name(self.leaf(0, BYTES, 0, [n, word(a), word(b)], 3)),
             _ => {}

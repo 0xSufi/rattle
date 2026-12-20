@@ -2311,6 +2311,13 @@ impl Tree {
         let mut offered = Map::default();
         let refused = all.iter().find_map(|(by, at, child)| {
             resolve.named_whole(by).ok()?;
+            // (what can't be looked at may be the module that the mount would stand over)
+            let unseen = child.as_ref().and_then(|child| Self::is_out_of_sight(child, resolve));
+            if let Some(why) = unseen {
+                return Some(format!(
+                    "antt cannot see whether a module lies at `{at}`, where library `{by}` has a library mounted: {why}"
+                ));
+            }
             let why = match child {
                 None => (self.meets_a_child(at, by, resolve).map(str::to_string))
                     .or_else(|| self.meets_a_name((at, by), &mut offered, resolve))?,
@@ -2320,14 +2327,32 @@ impl Tree {
                 "library `{by}` has a library mounted at `{at}`, {why}"
             ))
         });
-        // (a text that was asked above, lies here and can't be read may declare what a mount stands on)
+        // (A text that was asked above, lies here and can't be read may declare what a mount stands on. So may one that can't be looked at, and one that doesn't parse: its header
+        // is read up to the first line that is none, and a `mod` line may come after it.)
         let looked = (resolve.kept()).map_or_else(Default::default, |it| it.looked.clone());
-        let mut unseen = self.lines.mods.sorted().filter(|it| it.1.is_err());
+        let (stack, given) = (self.stack, &self.lines.given);
+        let mut unseen = (self.lines.mods.sorted()).filter(|it| !given.contains(&**it.0));
         refused.or_else(|| {
-            unseen.find_map(|(it, _)| {
+            unseen.find_map(|(it, header)| {
                 let there = looked.a_file_of(it, resolve.project()?.0)?;
-                (there && !resolve.plugins().lack(it)).then_some(())?;
-                let why = text_of(it, resolve).err()?;
+                let why = match Self::is_out_of_sight(it, resolve) {
+                    Some(why) => why,
+                    None => {
+                        (there && !resolve.plugins().lack(it)).then_some(())?;
+                        match text_of(it, resolve) {
+                            Err(why) => why,
+                            Ok(text) => match header {
+                                Err(why) => why.clone(),
+                                Ok(_) => {
+                                    let plugins = resolve.plugins();
+                                    let guests = crate::token::Guests::new(&plugins, stack);
+                                    let why = super::parse_module(&text.src, guests).err()?;
+                                    format!("its text does not parse: {}", why.words())
+                                }
+                            },
+                        }
+                    }
+                };
                 Some(format!(
                     "antt cannot see whether a library is mounted on a name of module `{it}`: {why}"
                 ))
@@ -2437,6 +2462,15 @@ impl Tree {
             }
         }
         offered
+    }
+
+    /// Why it can't be seen whether the module `whole` has a file, if it can't ([`crate::project::Project::out_of_sight`]).
+    fn is_out_of_sight(whole: &str, resolve: &mut Resolve<'_>) -> Option<String> {
+        if resolve.plugins().lack(whole) {
+            return None;
+        }
+        let looked = (resolve.kept()).map_or_else(Default::default, |it| it.looked.clone());
+        looked.a_file_is_out_of_sight(whole, resolve.project()?.0)
     }
 
     /// Of a mount that is the child `whole` in its library's own tree: that something else lies there. (Not of a library that is not at hand. One that no line declares leads nowhere, and harms nothing.)

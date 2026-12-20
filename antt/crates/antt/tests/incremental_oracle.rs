@@ -1095,6 +1095,7 @@ impl Ws {
             rests_on: checked.rests_on,
             asked_for: true,
             not_accepted: checked.not_accepted,
+            filled_in: checked.filled_in,
         });
         let mut snap = RunSnap::new();
         add_session(

@@ -49,7 +49,7 @@ impl Comparing<'_, '_> {
         let (ts, np) = (self.ts, self.np);
         let (head, args) = spine(ts, t);
         let own = |ls: LevelArgs| {
-            let alpha = |a: usize| Level::param(crate::level::LevelParam(a as u32), 0);
+            let alpha = |a: usize| Level::param(crate::level::LevelParam(count32(a)), 0);
             ls.len() == self.nlevels && (0..ls.len()).all(|a| ts.level_arg(ls, a) == alpha(a))
         };
         let at = SortRef {
@@ -58,7 +58,7 @@ impl Comparing<'_, '_> {
         };
         matches!(ts.get(head), Tm::DataTy(s, ls) if s == at && own(ls))
             && args.len() == np + written.len()
-            && (0..np).all(|l| ts.get(args[l]) == Tm::Var(Ix((depth - 1 - l) as u32)))
+            && (0..np).all(|l| ts.get(args[l]) == Tm::Var(Ix(count32(depth - 1 - l))))
             && (written.iter().zip(&args[np..])).all(|(&e, &a)| self.placed(e, a, levels, depth))
     }
 }
@@ -122,7 +122,7 @@ pub(crate) fn check_transcription(
     // each formation type is (ps : Γ_P) → (δ : Δ) → Type ℓ
     for (si, (s, w)) in decl.sorts.iter().zip(&sig.sorts).enumerate() {
         let cons_of =
-            (0..sig.cons.len() as u32).filter(|&c| sig.cons[c as usize].sort as usize == si);
+            (0..count32(sig.cons.len())).filter(|&c| sig.cons[c as usize].sort as usize == si);
         if *s.name != *w.name
             || s.nindices as usize != w.indices.len()
             || !cons_of.eq(s.cons.iter().copied())
@@ -214,10 +214,10 @@ pub(crate) fn check_transcription(
             }
             // Whether the field's type as WRITTEN mentions an earlier field. A written term sees the
             // earlier external fields just outside the binders it stands under.
-            let earlier = (seen.len() - np) as u32;
+            let earlier = count32(seen.len() - np);
             let mut mentions = |t: TmId, binders: usize| {
                 let (found, looked_at) =
-                    mentions_between(ts, t, binders as u32..binders as u32 + earlier);
+                    mentions_between(ts, t, count32(binders)..count32(binders) + earlier);
                 cmp.st.step_by(looked_at);
                 found
             };
@@ -316,13 +316,16 @@ fn is_placed(ts: &Terms, written: TmId, copy: TmId, to: Placing<'_>) -> (bool, u
             Tm::Var(i) => {
                 // the written variable's level, and the level the copy's index names
                 let level_of =
-                    |depth: usize, free: u32| (depth as u32).checked_sub(free)?.checked_sub(1);
+                    |depth: usize, free: u32| count32(depth).checked_sub(free)?.checked_sub(1);
                 let l = level_of(to.levels.len(), i.0 - under);
                 let at = match copy {
                     Tm::Var(j) if j.0 >= under => level_of(to.depth, j.0 - under),
                     _ => None,
                 };
-                l.is_some() && l.map(|l| to.levels[l as usize] as u32) == at
+                // (a level that 32 bits cannot say is no variable's)
+                l.is_some_and(|l| {
+                    u32::try_from(to.levels[l as usize]).is_ok_and(|it| Some(it) == at)
+                })
             }
             Tm::Def(d, k) => matches!(copy, Tm::Def(e, l) if d == e && same_levels(k, l)),
             Tm::DataTy(s, k) => matches!(copy, Tm::DataTy(t, l) if s == t && same_levels(k, l)),

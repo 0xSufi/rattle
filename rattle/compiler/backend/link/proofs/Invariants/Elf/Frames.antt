@@ -1,0 +1,26 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Frames {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌^◌
+use Rattle.goal_lemmas.specs.Loops as loops
+use Rattle.link.crate.given {𝓁} as goal
+from native.List use length
+
+abbrev pub elf-frames-ends_above : goal.elf-frames-ends_above-given {0}
+elf-frames-ends_above = record { loop-rest = λ now. Unit; loop-rest-measure = λ now. now.rest }
+
+abbrev pub elf-frames-entries_of : goal.elf-frames-entries_of-given {0}
+elf-frames-entries_of = record {
+  loop-item = λ now. loops.Counted now.item-iterator-initial now.item-iterator λ item-index. Unit;
+}
+
+abbrev pub elf-frames-impl-Rules-add_ends : goal.elf-frames-impl-Rules-add_ends-given {0}
+elf-frames-impl-Rules-add_ends = record { loop-position = λ now. Unit; loop-offset = λ now. Unit }
+
+abbrev pub elf-frames-of_quick : goal.elf-frames-of_quick-given {0}
+elf-frames-of_quick = record { loop-it = λ now. Unit; loop-it-2 = λ now. Unit }
+
+abbrev pub elf-frames-section : goal.elf-frames-section-given {0}
+elf-frames-section = record { loop-own = λ now. length now.section < 2 ^ 32 }

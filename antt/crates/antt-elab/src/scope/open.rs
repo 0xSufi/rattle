@@ -200,7 +200,7 @@ impl<'a, 't> Scoper<'a, 't> {
             false,
             self.lines(),
         );
-        one.generated[0].hint_len = hint.len() as u32;
+        one.generated[0].hint_len = antt_terms::store::count32(hint.len());
         self.toks.grow(one);
         tok
     }

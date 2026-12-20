@@ -81,7 +81,8 @@ def _antt_src_impl(rctx):
                 rctx.symlink(part, place)
 
     # This workspace's name depends on which module is the root.
-    rctx.template("BUILD.bazel", Label("//bazel:antt.BUILD.bazel"), {"%{rust.bzl}": str(Label("//bazel:rust.bzl"))}, executable = False)
+    labels = {"%%{%s}" % name: str(Label("//bazel:" + name)) for name in ["rust.bzl", "has_one_kernel"]}
+    rctx.template("BUILD.bazel", Label("//bazel:antt.BUILD.bazel"), labels, executable = False)
 
     locked = _locked(rctx.read(antt.get_child("Cargo.lock")))
     for name in _THIRD_PARTY:

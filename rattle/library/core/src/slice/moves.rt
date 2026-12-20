@@ -130,6 +130,11 @@ impl<'a, T> MutSlice<'a, T> {
     pub fn fill_with<F: FnMut() -> T + Unconditional + Drop>(self, mut make: F)
     where
         T: Drop,
+        ensures elements {
+            (made : List T) × (last : F)
+            × specs.iter.Yields (specs.iter.CallsEachTime F-FnMut.post) make made last × (self.new ≡ made)
+        }
+        ensures len { length self.new ≡ length self.old }
     {
         for item in self {
             *item = make();

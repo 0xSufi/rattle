@@ -22,7 +22,7 @@ mod stubs;
 mod symbol;
 
 pub use batch::Batch;
-pub use code::Code;
+pub use code::{Code, Maker};
 pub use contents::{Contents, Data, Pointer};
 pub use file::BlockTooLarge;
 pub use group::{Group, Kinds, groups};

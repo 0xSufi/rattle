@@ -1609,8 +1609,18 @@ pub(crate) fn parts(
         for axiom in (c.axioms)(m) {
             let whole = format!("{prefix}{}", axiom.name);
             if clusters.iter().any(|c| c.key == whole) {
+                let filled = axiom.filled_in();
                 let mut bare =
                     DeclReport::new(axiom.name, axiom.kind, Default::default(), axiom.status);
+                // (And what its statement leaves to antt: a check that names the axiom goes by that, wherever the row comes from. A part has no text, so the
+                // notes stand nowhere.)
+                bare.note_each(filled.into_iter().map(|part| {
+                    let (kind, words) = (
+                        crate::report::NoteKind::AxiomStatementFilledIn,
+                        crate::report::axiom_filled_in_note(part.what),
+                    );
+                    crate::report::Note::new(Default::default(), kind, words)
+                }));
                 bare.depends_on_axioms = axiom.depends_on_axioms;
                 let line = crate::artifact::axioms_line(std::slice::from_ref(&bare));
                 named.axioms.insert(bare.name, line.0[0].clone());

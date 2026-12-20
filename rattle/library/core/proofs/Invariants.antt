@@ -30,6 +30,7 @@ pub mod Search
 pub mod Simd
 pub mod Slice
 pub mod Sort
+pub mod Sortedness
 pub mod Splitting
 pub mod Str
 pub mod TwoWay
@@ -193,6 +194,10 @@ pub from Rattle.core.crate.invariants.Sort {𝓁} use
     slice-sort-pivot-choose_pivot-size, slice-sort-stable-partition-closure-1-FnOnce-call_once,
     slice-sort-stable-stable_sort-size, slice-sort-unstable-partition-closure-1-FnOnce-call_once,
     slice-sort-unstable-quicksort-size, slice-sort-unstable-select-size
+pub from Rattle.core.crate.invariants.Sortedness {𝓁} use
+    RestDecides, slice-moves-impl-MutSlice-a-T-fill_with,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key
 pub from Rattle.core.crate.invariants.Str {𝓁} use
     char-impl-char-encode_utf8, char-unicode-run_of,
     slice-ascii-impl-MutSlice-a-u8-make_ascii_lowercase,

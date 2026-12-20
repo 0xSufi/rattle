@@ -22,7 +22,7 @@ TODO(crate-ids): give each crate an id apart from its name.
 load(":dev.bzl", "dev_script")
 load(":foreign.bzl", "FOREIGN_ATTRIBUTES", "ForeignInfo", "compile_shims", "foreign_info", "image_library", "link_image")
 load(":limits.bzl", "LIMIT_ATTRIBUTES", "limit_words")
-load(":malloc.bzl", "MALLOC_TUNING")
+load(":malloc.bzl", "compiler_environment")
 load(":proofs.bzl", "PROOF_ATTRIBUTES", "ProofInfo", "crate_name", "crate_words", "if_io_tests", "is_io_harness", "is_library", "prove_and_compile", "prove_crate")
 
 CrateInfo = provider(
@@ -67,7 +67,7 @@ def _run_step(ctx, step, extension, arguments, inputs, other_outputs = [], least
         arguments = [common, arguments],
         inputs = inputs,
         outputs = [output] + other_outputs,
-        env = MALLOC_TUNING,
+        env = compiler_environment(ctx),
         execution_requirements = {"cpu:%d" % threads: ""},
         mnemonic = "Rattle" + step.title().replace("-", ""),
         progress_message = "Running the %s step of %%{label}" % step,

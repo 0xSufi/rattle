@@ -1,0 +1,113 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of `slice/sortedness.rt`, and those of `fill_with`.
+from RattleGenerated.Prelude use ThisTarget
+mod Sortedness {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌<◌
+from Rattle.core.crate.invariants.Sortedness {𝓁} use RestDecides
+use Rattle.core.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Traits.Iterator use yields_one_more
+from Rattle.core.specs.Sequences.Search use AllNeighbors
+from Rattle.core.specs.Traits.Calls use at_start, called
+from Rattle.core.specs.Traits.Cmp use is_le
+from Rattle.core.specs.Traits.Iterator use CallsEachTime
+from native.List use length, lengths
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use refl, subst, ◌≡◌
+
+mod _ {A : Type 0} (test : A → A → Bool) where
+  -- The first of a list says nothing more once it has passed the test with the second.
+  after_one : (x y : A) (rest : List A)
+      → test x y ≡ true
+      → RestDecides test (x ∷ y ∷ rest) (y ∷ rest)
+  after_one x y rest passes = (λ all i a b inside is_a is_b. all (suc i) a b (grind lengths) is_a (grind is_b), back)
+    where
+      back : AllNeighbors test (y ∷ rest) (length (y ∷ rest))
+          → AllNeighbors test (x ∷ y ∷ rest) (length (x ∷ y ∷ rest))
+      back _ zero a b _ is_a is_b = grind only (passes, is_a, is_b)
+      back all (suc i) a b inside is_a is_b = all i a b (grind lengths) is_a (grind is_b)
+
+  one_passed : (list : List A) (x y : A) (left rest : List A)
+      → left ≡ y ∷ rest
+      → test x y ≡ true
+      → RestDecides test list (x ∷ left)
+      → RestDecides test list (y ∷ rest)
+  one_passed list x y _ rest is_left passes decides =
+      let next = after_one x y rest passes in
+      let whole = subst (λ it. RestDecides test list (x ∷ it)) is_left decides in
+      (λ all. next.0 (whole.0 all), λ all. whole.1 (next.1 all))
+
+  one_failed : (list : List A) (x y : A) (left rest : List A)
+      → left ≡ y ∷ rest
+      → test x y ≡ false
+      → RestDecides test list (x ∷ left)
+      → (false ≡ true) ↔ AllNeighbors test list (length list)
+  one_failed list x y _ rest is_left fails decides =
+      let whole = subst (λ it. RestDecides test list (x ∷ it)) is_left decides in
+      (λ e. absurd (cc only e),
+        λ all. absurd (cc only (fails, whole.0 all 0 x y (grind lengths) refl refl)))
+
+  all_left : (list rest : List A) → list ≡ rest → RestDecides test list rest
+  all_left list _ same = subst (RestDecides test list) same (λ all. all, λ all. all)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-init :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-init-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-init _ known =
+    let left = known.in-Some.field-0.0.now ∷ known.into_iter.result in
+    (at_start, λ test _. all_left test known.args.self.now left grind)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved _ known =
+    let it = known.loop-later in
+    let gives = known.is_in_order.ensures.value in
+    let x = known.in-Some-next.field-0.now in
+    (called _ _ _ _ it.invariant.0 gives, λ test computes.
+      let is_test = computes _ _ _ _ it.invariant.0 gives in
+      one_passed test known.args.self.now it.earlier.now x it.later-iterator known.borrow-next.new grind
+        (grind only (is_test, known.if-not-is_in_order.is)) (it.invariant.1 test computes))
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order _ known test computes =
+    let it = known.loop-later in
+    let is_test = computes _ _ _ _ it.invariant.0 known.is_in_order.ensures.value in
+    let x = known.in-Some-next.field-0.now in
+    one_failed test known.args.self.now it.earlier.now x it.later-iterator known.borrow-next.new grind
+      (grind only (is_test, known.if-not-is_in_order.is)) (it.invariant.1 test computes)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-init g known =
+    let gives = known.key_of-earlier.ensures.value in
+    let first = known.in-Some.field-0.0.now in
+    (called _ _ _ _ at_start gives, λ part computes.
+      (first, computes _ _ _ _ at_start gives,
+        all_left (λ y z. is_le (g.K-PartialOrd.partial_cmp (part y) (part z))) known.args.self.now
+          (first ∷ known.into_iter.result) grind))
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by_key-loop-item-preserved g known =
+    let it = known.loop-item in
+    let gives = known.key_of-later.ensures.value in
+    let x = known.in-Some-next.field-0.now in
+    (called _ _ _ _ it.invariant.0 gives, λ part computes.
+      let is_later = computes _ _ _ _ it.invariant.0 gives in
+      let (last, is_earlier, decides) = it.invariant.1 part computes in
+      (x, is_later,
+        one_passed (λ y z. is_le (g.K-PartialOrd.partial_cmp (part y) (part z))) known.args.self.now last
+          x it.item-iterator known.borrow-next.new grind grind decides))
+
+pub slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved :
+    needs.slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved-goal
+slice-moves-impl-MutSlice-a-T-fill_with-loop-item-preserved g known =
+    let (is_len, made, yields, is_new, is_count) = known.loop-item.invariant in
+    let x = known.make-item.result in
+    (grind lengths, made ++ [ x ],
+      yields_one_more (CallsEachTime g.F-FnMut.post) known.args.make made yields
+        (x, refl, known.make-item.ensures.value),
+      grind append_assoc, grind lengths)

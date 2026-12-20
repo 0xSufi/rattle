@@ -57,7 +57,7 @@ function-compile_with-finish_before-code-requires known =
 
 pub function-compile_with-returns-clause-is_compiled :
     goal.function-compile_with-returns-clause-is_compiled-goal
-function-compile_with-returns-clause-is_compiled known =
+function-compile_with-returns-clause-is_compiled known = rw known.made_by.ensures.value
     λ proved_only knowledge scopes are_from are_listed.
       let function = known.args.function.now in
       let written = written_function_of function in
@@ -189,7 +189,7 @@ function-compile_with-returns-clause-is_compiled known =
 
 pub function-compile_with-returns-clause-has_bytes :
     goal.function-compile_with-returns-clause-has_bytes-goal
-function-compile_with-returns-clause-has_bytes known =
+function-compile_with-returns-clause-has_bytes known = rw known.made_by.ensures.value
     let is_body = known.begin_prologue-body.ensures.body in
     is_not_empty known.in-Ok.field-0
       (subst⁻¹ (λ draft. Appends known.borrow-enter-2.new.asm draft (Is Instruction.Ud2)) is_body

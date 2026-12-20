@@ -1365,7 +1365,8 @@ impl Home {
     /// comes what is left of the whole name: `x` at `lib.M.S.x`, `S.x` at `lib.M.S`, `Q.S.x` at `lib.M` after `use lib.M as Q`. An own item of
     /// the module has its own name, unless a host's term has another name for it or means something else by that one.
     pub fn ways_to(&self, name: &str, own: Option<u32>) -> Vec<Spelling> {
-        let bare = (self.bare(name)).map(|it| Spelling::From((name.len() - it.len()) as u32));
+        let bare = (self.bare(name))
+            .map(|it| Spelling::From(antt_terms::store::count32(name.len() - it.len())));
         if self.ways.starts.is_empty() && self.ways.behind.is_none() {
             return bare.collect();
         }
@@ -1379,8 +1380,9 @@ impl Home {
         let above = (name.rmatch_indices('.'))
             .filter(|(dot, _)| *dot >= beneath && own.is_some_and(|own| *dot < own as usize))
             .flat_map(|(dot, _)| {
-                (self.ways.to(&name[..dot]).filter(|start| start.module))
-                    .map(move |start| Spelling::Behind(start.text.clone(), dot as u32 + 1))
+                (self.ways.to(&name[..dot]).filter(|start| start.module)).map(move |start| {
+                    Spelling::Behind(start.text.clone(), antt_terms::store::count32(dot) + 1)
+                })
             })
             .filter(|way| {
                 let text = way.text(name);
@@ -1967,7 +1969,8 @@ impl Term {
     fn write_paths_in_full(&mut self, nodes: std::ops::Range<usize>) {
         for k in nodes {
             if let Some(&Node::Path(None, a, a0, a1)) = self.nodes.get(k + 1)
-                && type_and_ends(&self.nodes, NodeId(k as u32)) == Some([a, a0, a1])
+                && type_and_ends(&self.nodes, NodeId(antt_terms::store::count32(k)))
+                    == Some([a, a0, a1])
             {
                 self.nodes[k] = Node::Path(None, a, a0, a1);
             }
@@ -3051,7 +3054,8 @@ pub(crate) fn without_the_lets_that_show_no_variable(mut term: Term) -> Term {
             || matches!(term.node(*ty), Node::Written(it) if &**it == "_"))
         .then_some((x, *ty, *value, *body))
     };
-    if !(0..term.nodes.len()).any(|id| of_a_blank(NodeId(id as u32)).is_some()) {
+    if !(0..term.nodes.len()).any(|id| of_a_blank(NodeId(antt_terms::store::count32(id))).is_some())
+    {
         return term;
     }
     let mut parts = Vec::new();
@@ -3114,7 +3118,7 @@ pub(crate) fn without_the_lets_that_show_no_variable(mut term: Term) -> Term {
         with_it.iter().for_each(|id| _ = shown.remove(id));
     }
     for id in untyped {
-        let blank = NodeId(term.nodes.len() as u32);
+        let blank = NodeId(antt_terms::store::count32(term.nodes.len()));
         if let Node::Let(_, ty, ..) = &mut term.nodes[id.0 as usize] {
             let as_it_is = std::mem::replace(ty, NodeId(blank.0 + 1));
             (term.nodes).extend([Node::Written("_".into()), Node::Parted(blank, as_it_is)]);

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Rattle's tests and the compiler's own proofs, every night, with the compiler that the last
+# weekly bootstrap built. Both need about 32 GiB of memory and 100 GB of disk.
+name: Rattle tests (nightly)
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tests:
+    runs-on: [self-hosted, linux, x64, rattle-large]
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the compiler from the last bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow bootstrap-weekly.yml --status success --limit 1 \
+            --json databaseId --jq '.[0].databaseId')
+          [ -n "$run" ] || { echo "error: no bootstrap has succeeded yet" >&2; exit 1; }
+          gh run download "$run" --name rattle-compiler --dir rattle/build
+      - name: Check it against its checksum
+        run: cd rattle/build && sha256sum --check --strict rattle.sha256 && chmod +x rattle
+      - name: Tests, and proofs of the logic, library and examples
+        run: ci/rattle-tests.sh tests
+      - name: The compiler's own proofs
+        if: success() || failure()
+        run: ci/rattle-tests.sh proofs

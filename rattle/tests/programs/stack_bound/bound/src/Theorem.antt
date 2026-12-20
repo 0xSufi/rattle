@@ -1,0 +1,35 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The example never overflows a stack of `stack_bytes`.
+--
+-- Three things are assumed, and each is a hypothesis: that the program has the functions in
+-- `Code.antt`, the sizes of their frames, and that the compiled program runs out of stack only where
+-- those frames don't fit. The backend's theorem says nothing of the last two.
+
+from Prim.Native.Nat use ℕ
+from RattleBehavior.Behavior use Behavior, Explanation, HangingCalls, Source, overflowed
+from RattleDenotation.Operations use call
+from RattleLanguage.Types use Concrete
+from RattleStack.Fits use TakesAtMost
+from RattleStack.Ledger use KeepsRoom, Sizes
+from StackBound.Bounds use main_takes
+from StackBound.Code use main-id
+from StackBound.Frames use HasCode, HasFrames, stack_bytes
+from StackBound.Overflow use never_overflows
+from std.List use []
+from std.Path use subst⁻¹, ◌≡◌
+
+pub example_never_overflows : (source : Source) (result : Concrete)
+    → HasCode source.program
+    → source.main ≡ call (record { id = main-id; generic_args = [] }) [] result
+    → (sizes : Sizes) → HasFrames sizes
+    → (may_hang : HangingCalls) (behavior : Behavior)
+      (explanation : Explanation source may_hang behavior)
+    → KeepsRoom sizes stack_bytes explanation.run
+    → (time : ℕ) → (behavior time).status ≡ overflowed
+    → ⊥
+example_never_overflows source result code is_main sizes frames =
+    never_overflows source sizes stack_bytes (
+      subst⁻¹ (TakesAtMost source.program sizes stack_bytes) is_main
+        (main_takes source.program sizes code frames [] result))

@@ -362,6 +362,39 @@ fn an_axiom_rests_on_one_state_of_the_texts() {
     links(2, "r and this check did not read the same text");
 }
 
+/// ROW C93 IS OPEN, AND THIS TEST HOLDS A FAULT, NOT A RULE. The axiom `m.ax` said ⊥ when `m`'s step ran, and has been mended since. No step and not this check has
+/// read the new text, so the link passes the old form under the allowed name, and ⊥ is accepted. It should be refused, or the stale step told. Whoever mends this has to turn the claim round.
+#[test]
+fn open_row_c93_a_mended_axiom_passes_the_link_in_its_old_form() {
+    let room = Room::new("open-c93");
+    let step = || {
+        let make = ["interface", "--allow-axioms", "m.ax", "m", "m.iantt"];
+        room.is(&make, 0, "");
+        let record = std::fs::read(room.0.join("m.iantt.record"));
+        room.write("records/m", record.expect("written"));
+    };
+    let links = |code, words| {
+        let flags = ["--allow-axioms", "m.ax", "--recheck-links", "records"];
+        room.is(&[&["check", "top"], &flags[..]].concat(), code, words);
+    };
+    room.library("top", "top", &["m"], "boom : ⊥\nboom = m.ax\n");
+    room.library("m", "m", &[], "axiom pub ax : ⊥\n");
+    step();
+    room.library("m", "m", &[], "axiom pub ax : Unit {0}\n");
+    // THE FAULT
+    links(0, "of one build");
+    // (what the pages ask for: the step is run again, or the axiom's library is mounted as a folder)
+    step();
+    links(1, "TypeMismatch");
+    let project = r#"{"name": "top", "mounts": {"m": "../m"}}"#;
+    room.write("top/antt-project.json", project);
+    room.is(
+        &["check", "--allow-axioms", "m.ax", "top"],
+        1,
+        "TypeMismatch",
+    );
+}
+
 /// The folder `K` has given way to its interface, and the text of `V`, which it read, is then another that can't be read.
 #[test]
 fn no_record_stands_for_a_text_that_is_there_and_cannot_be_read() {

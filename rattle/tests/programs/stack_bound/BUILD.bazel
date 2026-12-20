@@ -1,0 +1,42 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+load("//tools/mir-text:defs.bzl", "mir_text")
+load("//tools/stack-depth:defs.bzl", "stack_test")
+
+program_test(
+    name = "stack_bound",
+    status = 43,
+)
+
+mir_text(
+    name = "mir",
+    crate = "stack_bound",
+    functions = [
+        "digit",
+        "weigh",
+        "leaves",
+        "main",
+    ],
+    program = ":stack_bound",
+    visibility = ["//tests/programs/stack_bound:__subpackages__"],
+)
+
+# The baseline code's frames add up to exactly the bound that `bound/` proves.
+stack_test(
+    name = "frames_test",
+    as_baseline = True,
+    program = ":stack_bound",
+    recursion = "recursion.txt",
+    stack_size = 2960,
+)
+
+stack_test(
+    name = "small_stack_test",
+    as_baseline = True,
+    error = "the deepest stack is over 2959 bytes",
+    program = ":stack_bound",
+    recursion = "recursion.txt",
+    stack_size = 2959,
+)

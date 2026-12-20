@@ -129,7 +129,10 @@ pub(super) fn prelude_over(
         let text = resolve.read(module);
         // (nor is a record asked in place of a text that lies here and can't be read)
         let looked = (resolve.kept()).map_or_else(Default::default, |it| it.looked.clone());
-        let lies_here = |(project, _)| looked.a_file_of(module, project) == Some(true);
+        let lies_here = |(project, _)| {
+            looked.a_file_of(module, project) == Some(true)
+                || looked.a_file_is_out_of_sight(module, project).is_some()
+        };
         if text.is_err() && resolve.project().is_some_and(lies_here) {
             return Some(String::new());
         }
@@ -783,7 +786,12 @@ fn builtin_module(
     admit.file = file;
     let first_decl = admit.decls.len();
     admit.globals.set_home(prefix.len());
-    let given = core_rows(scope, admit, core, (src.len() as u32, prefix))?;
+    let given = core_rows(
+        scope,
+        admit,
+        core,
+        (antt_terms::store::count32(src.len()), prefix),
+    )?;
     let mut available = crate::scope::LoadedModules::default();
     available.extend(earlier.iter().cloned());
     let mut scoper = Scoper::new(src, &toks, &cst, file, scope, stack)

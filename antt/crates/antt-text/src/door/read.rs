@@ -10,6 +10,7 @@ use antt_terms::data::{ConSig, DataSig, FieldSig, SortSig};
 use antt_terms::globals::ItemRef;
 use antt_terms::level::{Level, LevelParam};
 use antt_terms::record::RecordSig;
+use antt_terms::store::count32;
 use antt_terms::syntax::{
     Args, ConRef, DataId, DefId, Draft, Fields, Ix, LevelArgs, LevelId, Lit, Name, SortRef, Terms,
     Tm, TmId, Written,
@@ -116,7 +117,7 @@ impl Shares {
         let mut here = 0;
         super::write::skim(
             &mut b,
-            own.len() as u32,
+            count32(own.len()),
             |_, _| (),
             |bound| match bound {
                 Some(back) => own[here - back as usize] = true,

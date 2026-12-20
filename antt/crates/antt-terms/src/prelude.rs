@@ -33,6 +33,10 @@ pub struct Prelude {
 pub const NAMES: &[&str] = &["Prim.Fiber", "Prim.IsContr", "Prim.Equiv"];
 
 /// How many definitions are built in. They have the first ids.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a constant: the built-in definitions are the few of DEFS below"
+)]
 pub const BUILT_IN: u32 = DEFS.len() as u32;
 
 /// (name, level parameters, type, body) in [`crate::sexp`] notation, in dependency order. The

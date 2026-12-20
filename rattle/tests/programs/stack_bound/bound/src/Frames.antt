@@ -1,0 +1,32 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the bounds assume of the compiled program: its functions, and the size of each one's frame.
+--
+-- Nothing here is proved of the backend. `:frames_test` and `:small_stack_test` measure the sizes in
+-- the baseline code, and find that they add up to exactly `stack_bytes`.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from RattleDenotation.Program use Program
+from RattleStack.Ledger use Sizes
+from StackBound.Code use digit, digit-id, leaves, leaves-id, main, main-id, weigh, weigh-id
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The program has these functions. It may have others, such as `core`'s.
+pub record HasCode (program : Program) : Type 0 where
+  pub has_digit : program.functions digit-id ≡ some digit
+  pub has_weigh : program.functions weigh-id ≡ some weigh
+  pub has_leaves : program.functions leaves-id ≡ some leaves
+  pub has_main : program.functions main-id ≡ some main
+
+-- The table of frames, in bytes. Each has its return address and what its caller passes.
+pub record HasFrames (sizes : Sizes) : Type 0 where
+  pub of_digit : sizes digit-id ≤ 256
+  pub of_weigh : sizes weigh-id ≤ 288
+  pub of_leaves : sizes leaves-id ≤ 368
+  pub of_main : sizes main-id ≤ 208
+
+-- `main`, six calls of `leaves`, `weigh` and `digit`.
+abbrev pub stack_bytes : ℕ
+stack_bytes = 2960

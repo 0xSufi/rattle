@@ -598,6 +598,81 @@ fn run_surface(
             }
             check_nf(path, nf_name.as_deref(), |n| checked.normal_form(n))
         }
+        // `-- expect: reject [AxiomNotAccepted] <name>`: the fixture's project file names the axiom `name`, and the check does not accept it all the same,
+        // because antt fills in a part of its statement. No declaration is refused: each is admitted or an axiom, the verdict is `rejected:user`, and the
+        // axioms that the check does not accept are the one of line 1 and those of the `-- also:` lines, each named and with parts that were filled in. The
+        // `-- message:` lines are held to the words of the refusal of the axiom of line 1.
+        Expect::Reject(kind, name) if kind == antt_elab::report::AXIOM_NOT_ACCEPTED => {
+            use antt_elab::session::Verdict;
+            let Some(name) = name else {
+                return Err("a surface reject fixture must name the declaration: `-- expect: reject [Kind] <name>`".into());
+            };
+            if !codes.is_empty() {
+                return Err("`-- code:` lines are for a declaration with an error: an axiom that is not accepted has none".into());
+            }
+            if let Some((other, of)) = also.iter().find(|(other, _)| *other != kind.as_str()) {
+                return Err(format!(
+                    "`-- also: [{other}] {of}`: beside an axiom that is not accepted the gate holds only others of that kind"
+                ));
+            }
+            let amiss = |d: &&antt_elab::session::DeclReport| {
+                !matches!(d.status, Status::Admitted | Status::Axiom)
+            };
+            if let Some(d) = checked.decls.iter().find(amiss) {
+                return Err(format!(
+                    "expected every declaration admitted or an axiom, but `{}` is {:?}: {}",
+                    d.name,
+                    d.status,
+                    rendered(d)
+                ));
+            }
+            if checked.verdict() != Verdict::RejectedUser {
+                return Err(format!(
+                    "expected the verdict rejected:user, got {}",
+                    checked.verdict().name()
+                ));
+            }
+            let own = checked.module.as_deref().unwrap_or("");
+            let mut named: Vec<&str> = vec![&name];
+            named.extend(also.iter().map(|(_, of)| *of));
+            named.sort_unstable();
+            let mut refused: Vec<&str> = (checked.not_accepted.iter())
+                .map(|axiom| match axiom.module == own {
+                    true => axiom.name.as_str(),
+                    false => "(an axiom of another module)",
+                })
+                .collect();
+            refused.sort_unstable();
+            if named != refused {
+                return Err(format!(
+                    "the header names the axioms {named:?} as not accepted, and the check does not accept {refused:?}"
+                ));
+            }
+            for axiom in &checked.not_accepted {
+                let filled = checked.filled_in.iter().find(|it| it.axiom == *axiom);
+                if filled.is_none_or(|it| it.parts.is_empty()) {
+                    return Err(format!(
+                        "`{}` is not accepted because the project file does not name it: such a refusal is no fixture of this gate",
+                        axiom.name
+                    ));
+                }
+            }
+            let refusals = antt_elab::report::axioms_not_accepted_in(&checked, &src);
+            let at = (checked
+                .not_accepted
+                .iter()
+                .position(|axiom| axiom.name == name))
+            .expect("it is among them");
+            let text = &refusals[at].1;
+            for m in messages {
+                if !text.contains(m) {
+                    return Err(format!(
+                        "`{name}`: the refusal does not contain the pinned message `{m}`; it was:\n{text}"
+                    ));
+                }
+            }
+            Ok(())
+        }
         Expect::Reject(kind, name) => {
             let Some(name) = name else {
                 return Err("a surface reject fixture must name the declaration: `-- expect: reject [Kind] <name>`".into());
@@ -787,6 +862,10 @@ fn surface_fixture_gate() {
 fn for_each_kind_of_note_that_the_fixtures_draw_there_is_one_that_draws_it() {
     use antt_elab::report::NoteKind as K;
     let drawn = [
+        (
+            K::AxiomStatementFilledIn,
+            "surface/reject/axioms/AnAcceptedAxiomLeavesAnImplicitArgumentOut.antt",
+        ),
         (
             K::WhichRunIsTold,
             "surface/reject/core/TwoPairsFitAConjunctionOfBlanks.antt",

@@ -1,0 +1,2 @@
+3 of 5 readings are above 20
+One per ten: [12, 25, 31]

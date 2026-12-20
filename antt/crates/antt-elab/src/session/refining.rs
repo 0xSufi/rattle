@@ -1008,7 +1008,10 @@ impl Elaborating {
         if let ScopedKind::Function { clauses, .. } = &mut alone.kind {
             clauses.clear();
         }
-        self.function_by_the_core(tk, &alone)
+        let mut stands = self.function_by_the_core(tk, &alone);
+        // (the core read the copy as an axiom, and marked what its statement leaves to antt. The group is none: nobody accepts it by its name)
+        (stands.report).drop_the_notes_of(crate::report::NoteKind::AxiomStatementFilledIn);
+        stands
     }
 
     /// The run in which each probe but `filled` is a bare hole, unless no type is known there: then its contents are part of the text.

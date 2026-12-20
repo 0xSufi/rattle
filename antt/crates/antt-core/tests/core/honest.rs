@@ -177,7 +177,29 @@ fn a_stop_for_memory_names_what_was_being_checked() {
             3,
             &["It was checking `q` (for "],
         );
+        let (_, said) = core(&[&limits[..], &args].concat());
+        assert!(!said.contains("in the run of"), "{said}");
     }
+    // (where both check, the stop says in whose run it came; the proved kernel was not reached)
+    let args = [
+        "--step-limit",
+        "900000000",
+        "--process-memory",
+        "256MiB",
+        "--allow-native-ext",
+        "nat",
+        &text,
+    ];
+    let words = [
+        "256 MiB in the run of the main kernel; raise the limit with --process-memory",
+        "It was checking `q` (for ",
+    ];
+    ends(&args, 3, &words);
+    let (_, said) = core(&args);
+    assert!(
+        !said.contains("kernel: proved") && !said.contains("passed"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -243,7 +265,76 @@ fn the_kernel_that_was_asked_for_checks() {
         let args = ["--kernel", kernel, "--step-limit", "120000", &text];
         ends(&args, status, &[]);
     }
-    ends(&["--step-limit", "120000", &text], 0, &[]);
+    // (with no `--kernel` both check, the main one first, so its limit ends the run)
+    ends(&[&text], 0, &both);
+    let first = ["a limit in the run of the main kernel, the first; no other kernel was asked"];
+    ends(&["--step-limit", "120000", &text], 3, &first);
+    for kernel in ["proved", "new"] {
+        let said = core(&["--kernel", kernel, &text]).1;
+        let line = format!("kernel: {kernel}\nchecked: 4 items");
+        assert!(
+            said.starts_with(&line) && said.ends_with("passed\n"),
+            "{said}"
+        );
+    }
+}
+
+/// Each run begins with a line that names its kernel, and `passed` comes after both. A refusal says in whose run it came.
+#[test]
+fn both_kernels_check_where_none_is_named() {
+    let dir = Scratch::new("default");
+    let right = dir.put("right.core.antt", "t : Type 1\nt = Type 0\n");
+    let wrong = dir.put("wrong.core.antt", "t : Type 0\nt = Type 0\n");
+    for args in [&[&*right][..], &["--kernel", "both", &right]] {
+        let (status, said) = core(args);
+        let whole = "kernel: new\nkernel: proved\nchecked: 1 item\n";
+        assert!(
+            status == 0 && said.starts_with(whole) && said.ends_with("\npassed\n"),
+            "{args:?}: {said}"
+        );
+    }
+    let first = "refused in the run of the main kernel, the first; no other kernel was asked";
+    ends(&[&wrong], 1, &["kernel: new\n", first]);
+    for args in [&[&*wrong][..], &["--kernel", "both", &wrong]] {
+        let said = core(args).1;
+        assert!(
+            !said.contains("kernel: proved") && !said.contains("passed"),
+            "{args:?}: {said}"
+        );
+    }
+    for kernel in ["proved", "new"] {
+        let (status, said) = core(&["--kernel", kernel, &wrong]);
+        assert!(status == 1 && !said.contains("in the run of"), "{said}");
+    }
+}
+
+/// The proved kernel recurses on the stack where the main one does not. Its limit is no pass, and says how to go on.
+#[test]
+fn a_limit_of_the_proved_kernel_alone_is_no_pass_and_names_its_run() {
+    let (nat, add) = ("\"Prim.Native.Nat.ℕ\"", "\"Prim.Native.Nat.◌+◌\"");
+    let deep = format!("elim {nat} {{0}} (λ _. {nat}) (\\nat 0) (λ n r. {add} r n) (\\nat 200000)");
+    let text =
+        format!("q : (P : {nat} → Type 0) → P ({deep}) → P (\\nat 19999900000)\nq = λ P y. y\n");
+    let dir = Scratch::new("second");
+    let text = dir.put("t.core.antt", text);
+    let small = ["--allow-native-ext", "nat", "--stack-size", "64MiB"];
+    let words = [
+        "kernel: new\nkernel: proved\n",
+        "a limit in the run of the proved kernel, which came after that of the main kernel",
+        "higher limits may let it end, and --kernel new asks the main kernel alone",
+    ];
+    for both in [&[][..], &["--kernel", "both"]] {
+        let args = [both, &small[..], &[&text]].concat();
+        ends(&args, 3, &words);
+        assert!(!core(&args).1.contains("passed"));
+    }
+    ends(
+        &[&["--kernel", "new"], &small[..], &[&text]].concat(),
+        0,
+        &["kernel: new\nchecked: 1 item", "passed"],
+    );
+    let large = ["--allow-native-ext", "nat", "--stack-size", "2GiB", &text];
+    ends(&large, 0, &["kernel: new\nkernel: proved\n", "passed"]);
 }
 
 #[test]
@@ -334,8 +425,10 @@ fn the_proved_kernel_compares_a_shared_tail_once() {
              t = λ P y. y\n"
         );
         let text = dir.put("t.core.antt", text);
-        for [option, value] in [["--step-limit", "1500000"], ["--kernel", "new"]] {
-            let args = [option, value, "--allow-native-ext", "nat", &text];
+        // (the limit is for the proved kernel alone: the main one would meet it)
+        let proved = ["--kernel", "proved", "--step-limit", "1500000"];
+        for kernel in [&proved[..], &["--kernel", "new"]] {
+            let args = [kernel, &["--allow-native-ext", "nat", &text]].concat();
             ends(&args, status, &[]);
         }
     }

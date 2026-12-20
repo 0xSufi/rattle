@@ -282,7 +282,7 @@ Two small consequences of having no glob but of one's own children, worth statin
 
 Libraries have no versions; there is no `antt.toml`; sources lie under `<root>/src/`, or where the project file's `"src"` says (§2.2); the checker always reads the project file: there is no manifest-free mode.
 A file is a module because its parent says `mod B` or `pub mod B`; a library's root module is `src/Lib.antt`; a file under `src/` that no `mod` line names is refused; there are no cycles between files.
-A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `--interfaces` or `--recheck-links`, from an interface file, and from one of them alone; each library has a tree of its own, in which it sees its modules and what is mounted for it.
+A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `--interfaces` or `--recheck-links`, from an interface file, and from one of them alone; each library has a tree of its own, in which it sees its modules and what is mounted for it. Where AnTT can't tell, it refuses: a mount, if it can't look at the place where a file of that name would lie, or if a text above the mount can't be read or doesn't parse; and a module whose second place it can't look at.
 
 ### 2.2 The shape that follows
 
@@ -344,7 +344,7 @@ A module comes from a file, from a folder's `Lib.antt`, from a mount or, under `
   A library's interface may stand for its folder (`tooling.md`, `antt interface`).
   A library is its folder, as the file system resolves it: reached by two ways it is one library, and two folders that give one name are refused.
   To check several libraries in one session, a library mounts them all; its own root may be empty.
-  `"native-extensions": [names…]` enables native extensions for every check that starts from this file, and `"axioms": [whole names…]` lists the axioms that such a check accepts. No mounted library's file is asked for either. A check of one file starts from the nearest project file, so each library states both lists itself.
+  `"native-extensions": [names…]` enables native extensions for every check that starts from this file, and `"axioms": [whole names…]` lists the axioms that such a check accepts. A name on the list accepts an axiom only if its statement is written out in full: a check refuses a named axiom in whose statement antt fills in a part (a tactic's call, an instance that is looked up, an implicit argument that is left out, a `_`, a type that is not written, an `unfold … in`), and says which part and where (`docs/surface-syntax.md` §2.2, `axiom`). No mounted library's file is asked for either. A check of one file starts from the nearest project file, so each library states both lists itself.
   `"edition"` names the version of the syntax, elaboration and tactics that the library is written for. `"1"` is the only one, and a file without the key has it. Any other value is refused, in a mounted library's file too. In a check of the library it counts for every module, wherever a link leads and whatever project file stands in a folder below the root.
   A key that stands twice in one object is refused.
   A key that AnTT does not read is ignored; the command line says so, in a note on standard error that lists those it reads, so that `"mount"` written for `"mounts"` is seen.
@@ -677,7 +677,7 @@ In the other two, three definitions' body hashes moved under the same print, the
 78 more items of those two files differ by order or by a table's index alone.
 
 **What the cache holds is admitted on trust**.
-A check either uses the cache, and then believes what it finds valid there, or runs under `--no-cache`, reads and writes nothing there, and elaborates and checks everything.
+A check either uses the cache, and then believes what it finds valid there, or runs with none — under `--no-cache`, or with `ANTT_CACHE_DIR` unset — reads and writes nothing there, and elaborates and checks everything.
 Forged or corrupted `oantt` files are not a concern.
 The flag `--no-recheck-cached` does not exist, under either spelling (the other is `--trust-cache-files`): to pass it is a usage error (exit 2).
 A measurement below that names the flag is of what every check with the cache does; what such a measurement calls "plain" is the cache on with the kernel checking every cached item again, a state AnTT does not have.
@@ -697,7 +697,7 @@ Cache files and `oantt` files are trusted (one could always sign them): maliciou
 What tells: the trust report is not clean.
 It lists or counts the items admitted on trust, `antt report` names each module whose file was loaded, and the run says which groups it installed from records.
 With a native extension enabled the report lists no native answers for what is loaded.
-Only a run that reads no saved bytes is safe: `antt check --no-cache`.
+Only a run that reads no saved bytes is safe: `antt check --no-cache`, or `antt check` with `ANTT_CACHE_DIR` unset.
 Signing is left to whoever wants it, and is not built.
 A wrong verdict from an honest cache is a bug.
 (Row 2.1 is of another kind: at the edge of the stack or of the term arena a check over an honest cache passes what `--no-cache` cannot get through. What passes there was checked by the run that filled the cache.)
@@ -774,7 +774,7 @@ Local file systems provide both, and so does NFS from version 3 (for the create:
 AnTT syncs neither the temporary nor its folder (`atomic_write.rs`; no crate of AnTT's calls `sync_all`, `sync_data` or `fsync`: read), so after a machine's crash a file that was renamed into place can be cut short or empty. Reading it then fails, at the latest at the module's own turn, where the whole file is held to its digest ("Head and rest", above), and the module is checked again.
 
 **Where.**
-`$ANTT_CACHE_DIR`, else `$XDG_CACHE_HOME/antt`, else `~/.cache/antt` — never the working copy (a variable set but empty or relative names no directory and the next is tried, with a note for `ANTT_CACHE_DIR`; a relative one would have resolved inside the working copy); in it `<library>.<module>.oantt`, one artifact per module, and its record pack at `records/<library>.<module>.decls.oantt` ("Names" above).
+`$ANTT_CACHE_DIR`; and for `antt lsp` and `antt interface` alone, where that is unset, `$XDG_CACHE_HOME/antt`, else `~/.cache/antt` — never the working copy (a variable set but empty or relative names no directory, with a note for `ANTT_CACHE_DIR`; a relative one would have resolved inside the working copy). A run that gives a verdict (`check`, `report`, `print`, `nf`, `type`, `info`, `tokens`) with `ANTT_CACHE_DIR` unset, empty or relative uses no cache, as under `--no-cache`: what a cache holds is trusted, so a verdict takes one only where it was named; in it `<library>.<module>.oantt`, one artifact per module, and its record pack at `records/<library>.<module>.decls.oantt` ("Names" above).
 A file is found by its module's name alone: a check finds what another wrote wherever the two found the module's source, so a second checkout, a moved tree and a copy of a library inside another project's tree are warm at once.
 Whether a file that is found is USED is "Loading"'s business: this build, this source text, these imports.
 The directory holds one file a module (two, where holes part the two kinds of run: "The second place"), so two trees whose texts of one module differ, checked in turn over one directory, each elaborate that module again, and with it each module above that read what differs or that the other tree's check rejected (from their records, which are kept by content, where those fit); give each its own `ANTT_CACHE_DIR` to keep both warm.

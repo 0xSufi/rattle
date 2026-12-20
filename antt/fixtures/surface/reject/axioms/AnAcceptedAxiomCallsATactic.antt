@@ -1,0 +1,25 @@
+-- expect: reject [AxiomNotAccepted] by-simp
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- message: antt fills in the term of a tactic's call
+-- message: write the term in place of the call
+-- An axiom is accepted by its name, and what antt fills in can differ from one run to another, so a check accepts no axiom whose statement
+-- leaves a part to antt (docs/surface-syntax.md §2.2). The project file names `by-simp`, whose statement has a term that `simp` finds. The twin that is written out is in
+-- accept/axioms/AnAcceptedAxiomIsWrittenOutInFull.antt.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+infixl 6 ◌+◌
+abbrev ◌+◌ : ℕ → ℕ → ℕ
+zero + n = n
+suc m + n = suc (m + n)
+
+abbrev +-zero : (n : ℕ) → Path ℕ (n + zero) n
++-zero zero = λ _. zero
++-zero (suc n) = λ i. suc (+-zero n i)
+
+abbrev hold : (n : ℕ) → Path ℕ (n + zero) n → ℕ
+hold n p = n
+
+axiom by-simp : (k : ℕ) → Id ℕ (hold k (simp +-zero (λ _. k))) k

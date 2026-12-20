@@ -11,6 +11,7 @@ mod renames;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Once;
@@ -36,8 +37,10 @@ use antt_elab::session::ProjectModules;
 use antt_elab::session::RestedOn;
 use antt_elab::session::Threads;
 use antt_elab::session::Verdict;
+use antt_elab::session::agreement;
 use antt_elab::session::axioms_rested_on;
-use antt_elab::session::check_modules;
+use antt_elab::session::check_modules_for_a_host;
+use antt_terms::STACK_BYTES;
 use antt_terms::StackBudget;
 use antt_terms::native::NativeRegistry;
 use antt_terms::native::NativeSet;
@@ -116,7 +119,31 @@ pub(crate) fn report_of(
     });
 
     crate::stacks::end_parsers();
-    antt_terms::with_large_stack(move |stack| Report(work(stack)))
+
+    // Like `antt_terms::with_large_stack`, but this thread watches what the process holds while it waits.
+    let most = match crate::memory::most() {
+        Ok(most) => most,
+        Err(message) => return Report(Err(vec![Error::without_location(message)])),
+    };
+    let thread = std::thread::Builder::new();
+    let thread = thread.name("antt-terms".into()).stack_size(STACK_BYTES);
+    let checking = move |_| Report(work(StackBudget::at_thread_entry(STACK_BYTES)));
+    let ended = antt_meter::run(thread, most, crate::memory::give_up(most), checking);
+    let ended = ended.expect("spawning the kernel thread");
+    ended.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// With this variable set, a check ends with a line on standard error that says on how many checks antt's two
+/// kernels agreed, or that this build asks one alone. Otherwise a proved build prints nothing of them.
+const SHOW_KERNELS: &str = "RATTLE_SHOW_KERNELS";
+
+/// antt would print its line for every check, and a build that passes has to stay silent.
+fn show_kernels(checked: &LibraryChecked) {
+    if std::env::var_os(SHOW_KERNELS).is_some() {
+        let alone = || "KERNELS: this build of antt asks one kernel alone".to_string();
+        let line = agreement(&checked.globals).unwrap_or_else(alone);
+        _ = std::io::stderr().lock().write_all(format!("{line}\n").as_bytes());
+    }
 }
 
 /// Has antt's kernel hold some of the folders' modules, which it finds as a check would.
@@ -133,10 +160,11 @@ pub(crate) fn load(
         ..options(&project, below, &Leaves::Nothing, cache, threads, stack)
     };
     let (libraries, mut resolver) = resolver(&mut project)?;
-    let loaded = check_modules(modules, &mut resolver, options);
+    let loaded = check_modules_for_a_host(modules, &mut resolver, options);
     drop((resolver, libraries));
     project.hashed.intact()?;
     let mut loaded = loaded.map_err(|refused| refused.to_string())?;
+    show_kernels(&loaded);
 
     for report in &mut loaded.modules {
         // Nothing is proved here, so they may have any axioms.
@@ -465,6 +493,9 @@ fn options(
 
     let stand_ins = project.stand_in_tables.iter();
     let stand_ins = stand_ins.map(|it| passes::Table::Bytes(it.as_slice().into()));
+
+    // `report_of` has refused a bound that can't be read.
+    let most = crate::memory::most().unwrap_or(u64::MAX);
     CheckOptions {
         cache: Some(Cache { dir, threads: 0 }),
         cache_below: caches.chain(interfaces).collect(),
@@ -472,9 +503,7 @@ fn options(
         interfaces: taken,
         passes: project.homes.tables().into_iter().chain(stand_ins).collect(),
         natives: NativeSet::none_of(NativeRegistry::new(antt_native::ALL)),
-        places: Some(Arc::new(Threads::new(threads, || {
-            antt_meter::left(u64::MAX)
-        }))),
+        places: Some(Arc::new(Threads::new(threads, move || antt_meter::left(most)))),
         keeps_records,
         session_wanted: !project.computed.is_empty(),
         ..CheckOptions::on(stack)
@@ -525,7 +554,9 @@ impl Attempt {
         }
 
         let (libraries, mut resolver) = resolver(project)?;
-        let checked = check_modules(&roots, &mut resolver, options).map_err(|it| it.to_string())?;
+        let checked = check_modules_for_a_host(&roots, &mut resolver, options);
+        let checked = checked.map_err(|it| it.to_string())?;
+        show_kernels(&checked);
         Ok(Attempt {
             leaves,
             modules,

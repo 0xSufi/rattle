@@ -310,7 +310,7 @@ impl NativeRegistry {
         self.all
             .iter()
             .position(|e| e.name() == name)
-            .map(|k| (ExtIx(k as u8), self.all[k]))
+            .and_then(|k| Some((ExtIx(u8::try_from(k).ok()?), self.all[k])))
     }
 
     /// The set `--allow-native-ext SPEC` names: `SPEC` is extension names separated by commas
@@ -424,7 +424,7 @@ impl NativeSet {
             .iter()
             .enumerate()
             .filter(|(k, _)| self.mask & (1 << k) != 0)
-            .map(|(k, &e)| (ExtIx(k as u8), e))
+            .filter_map(|(k, &e)| Some((ExtIx(u8::try_from(k).ok()?), e)))
     }
 
     /// The enabled names, in registration order: what the flag would say to enable exactly this

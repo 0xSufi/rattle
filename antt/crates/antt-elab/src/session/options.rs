@@ -255,11 +255,36 @@ impl AcceptedAxioms {
         Vec::from_iter(names.iter().map(|it| (it.clone(), reached(it))))
     }
 
-    /// Those of `axioms` that are not named. (Asked of what [`AcceptedAxioms::over`] gave.)
-    pub(super) fn lacks(&self, mut axioms: Vec<RestedOn>) -> Vec<RestedOn> {
+    /// Those of `axioms` that the check does not accept: each that is not named, and each that is named and whose statement has a part that antt
+    /// filled in. The second list has the latter, with their parts. `filled`: the parts that the statement of an axiom leaves to antt, by the row of its
+    /// declaration ([`DeclReport::filled_in`]); `None` of an axiom whose row the run does not have. A built-in axiom has no row and no text, and is
+    /// taken by its name. Any other axiom with no row is not accepted, and is on the second list with no parts: the run cannot tell that its statement is
+    /// written out.
+    /// (Asked of what [`AcceptedAxioms::over`] gave.)
+    pub(super) fn lacks(
+        &self,
+        mut axioms: Vec<RestedOn>,
+        filled: &mut dyn FnMut(&RestedOn) -> Option<Vec<FilledPart>>,
+    ) -> (Vec<RestedOn>, Vec<FilledAxiom>) {
         let (AcceptedAxioms::TheProjectsAnd(names) | AcceptedAxioms::Only(names)) = self;
-        axioms.retain(|axiom| !names.contains(&axiom.whole_name()));
-        axioms
+        let mut not_written_out = Vec::new();
+        axioms.retain(|axiom| {
+            if !names.contains(&axiom.whole_name()) {
+                return true;
+            }
+            let parts = match filled(axiom) {
+                Some(parts) if parts.is_empty() => return false,
+                Some(parts) => parts,
+                None if is_builtin_module(&axiom.module) => return false,
+                None => Vec::new(),
+            };
+            not_written_out.push(FilledAxiom {
+                axiom: axiom.clone(),
+                parts,
+            });
+            true
+        });
+        (axioms, not_written_out)
     }
 }
 

@@ -15,5 +15,6 @@ pub mod FileIndex
 pub mod ContentsPointer
 pub mod ContentsData
 pub mod Contents
+pub mod CodeMaker
 pub mod Code
 pub mod Batch

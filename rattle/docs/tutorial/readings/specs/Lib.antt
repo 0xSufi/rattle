@@ -1,0 +1,20 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌
+from Rattle.alloc.specs.Lists use dedup_onto
+from Rattle.core.specs.Sequences.Search use AllNeighbors
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub count_above : ℕ → List ℕ → ℕ
+count_above _ [] = 0
+count_above limit (x ∷ rest) = cond (ltb limit x) 1 0 + count_above limit rest
+
+abbrev pub TensNeverFall : List ℕ → Type 0
+TensNeverFall readings = AllNeighbors (λ x y. leb (x / 10) (y / 10)) readings (length readings)
+
+abbrev pub one_per_ten : List ℕ → List ℕ
+one_per_ten = dedup_onto (λ x latest. eqb (x / 10) (latest / 10)) []

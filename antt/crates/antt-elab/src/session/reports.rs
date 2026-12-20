@@ -277,6 +277,31 @@ impl DeclReport {
         }
     }
 
+    /// Takes the notes of the kind `kind` away.
+    pub(super) fn drop_the_notes_of(&mut self, kind: NoteKind) {
+        if self.noted.iter().any(|note| note.kind == kind) {
+            self.noted.retain(|note| note.kind != kind);
+            self.notes = self.noted.iter().map(Note::spelled).collect();
+        }
+    }
+
+    /// The parts of this axiom's statement that its text leaves to antt, each with its place: what its notes of the kind
+    /// [`NoteKind::AxiomStatementFilledIn`] tell of. Empty for an axiom that is written out, and for what is no axiom. A check accepts no axiom
+    /// that has one ([`ModuleReport::filled_in`]).
+    pub fn filled_in(&self) -> Vec<FilledPart> {
+        let marked = |note: &&Note| note.kind == NoteKind::AxiomStatementFilledIn;
+        let part = |note: &Note| FilledPart {
+            // (a note of the kind whose words are not known still refuses: it is told as the kind that says least)
+            what: crate::report::FilledIn::of_a_note(&note.words())
+                .unwrap_or(crate::report::FilledIn::ImplicitArgument),
+            at: note.at,
+        };
+        match self.status {
+            Status::Axiom => self.noted.iter().filter(marked).map(part).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The note of the kind `kind`, or each if there are several, says `words` from now on.
     pub(super) fn says_instead(&mut self, kind: NoteKind, words: &str) {
         for (note, spelled) in self.noted.iter_mut().zip(&mut self.notes) {
@@ -620,6 +645,10 @@ pub struct ModuleReport {
     /// Of a module that the check was asked for: the axioms that it declares or rests on and that the check does not accept
     /// ([`CheckOptions::axioms`]), sorted. With any, its verdict is [`Verdict::RejectedUser`]. Worked out anew in every run; no file keeps it.
     pub not_accepted: Vec<RestedOn>,
+    /// Those of `not_accepted` that the check names, and does not accept all the same: the statement of each has parts that antt filled in
+    /// ([`DeclReport::filled_in`]), and such an axiom is not accepted by its name. Each with those parts, whose places are places in the report of the
+    /// module that declares the axiom.
+    pub filled_in: Vec<FilledAxiom>,
 }
 
 /// [`ModuleReport::checked_file`].
@@ -888,14 +917,26 @@ impl ModuleReport {
             rests_on: Vec::new(),
             asked_for: true,
             not_accepted: Vec::new(),
+            filled_in: Vec::new(),
         }
     }
 
-    /// Sets [`ModuleReport::not_accepted`], once the rest of the report is made.
-    pub(super) fn hold_to(&mut self, accepted: &AcceptedAxioms) {
-        self.not_accepted = match self.asked_for {
-            true => accepted.lacks(axioms_rested_on([&*self])),
-            false => Vec::new(),
+    /// Sets [`ModuleReport::not_accepted`] and [`ModuleReport::filled_in`], once the rest of the report is made. `elsewhere`: what the run knows of
+    /// the statement of an axiom that another module declares ([`AcceptedAxioms::lacks`]).
+    pub(crate) fn hold_to(
+        &mut self,
+        accepted: &AcceptedAxioms,
+        elsewhere: &mut dyn FnMut(&RestedOn) -> Option<Vec<FilledPart>>,
+    ) {
+        (self.not_accepted, self.filled_in) = match self.asked_for {
+            true => {
+                let own = (&*self.name, &*self.decls);
+                let mut filled = |axiom: &RestedOn| {
+                    filled_in_by_its_row(axiom, std::iter::once(own)).or_else(|| elsewhere(axiom))
+                };
+                accepted.lacks(axioms_rested_on([&*self]), &mut filled)
+            }
+            false => Default::default(),
         };
     }
 

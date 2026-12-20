@@ -8,6 +8,20 @@
 
 export LC_ALL=C PATH=$PWD/build/cargo/release:$PATH CARGO_TARGET_DIR=$PWD/build/cargo
 RUSTFLAGS=$(grep -o -- '-C[^"]*' bazel/rust.bzl | xargs)
+# The antt inside the compiler asks its proved kernel after each yes of its main one, as antt's
+# tools/cfg/recheck.toml has it. That file's own flag would be lost, since RUSTFLAGS replaces Cargo's, so build_image
+# adds this one. RATTLE_SECOND_KERNEL=off leaves the kernel out, which is faster, and no release's build. Any other
+# value is refused, so that a misspelled one doesn't build the default.
+# Stage 0's antt asks the main kernel alone. Stage 1 is one long computation, which the proved kernel would repeat
+# more slowly, and no verdict of the compiler's rests on it.
+case ${RATTLE_SECOND_KERNEL:-on} in
+  on) second_kernel=" --cfg=antt_recheck" ;;
+  off) second_kernel= ;;
+  *)
+    echo "error: RATTLE_SECOND_KERNEL has to be on or off, not $RATTLE_SECOND_KERNEL" >&2
+    exit 2
+    ;;
+esac
 export RUSTFLAGS RUSTC_WRAPPER=$PWD/bootstrap/for-musl.sh
 unset CARGO_ENCODED_RUSTFLAGS
 # These would choose another antt, or other limits than the compiler's.
@@ -225,7 +239,7 @@ build_image() {
   require_plain_files build/stage2/{antt.shims,rattle.imports}
   cp build/stage2/{antt.shims,rattle.imports} $workspace
   env -i -C ../antt PATH="$PATH" HOME="$HOME" ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"} \
-    RUSTFLAGS="$RUSTFLAGS" RUSTC_WRAPPER="$RUSTC_WRAPPER" \
+    RUSTFLAGS="$RUSTFLAGS$second_kernel" RUSTC_WRAPPER="$RUSTC_WRAPPER" \
     cargo rustc --release --offline --target $musl --target-dir "$CARGO_TARGET_DIR" \
     --manifest-path "$PWD/$workspace/Cargo.toml" --bin image -- -Lnative=. -Clink-arg=--build-id=sha1
   require_same_crates $workspace/Cargo.lock

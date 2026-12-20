@@ -36,7 +36,7 @@
 
 use crate::digest::Installed;
 use crate::hashed::{Map, Set, TextMap};
-use antt_bytes::bytes::{put_str, put_uint};
+use antt_bytes::bytes::{place, put_str, put_uint};
 pub use antt_bytes::items::{DecodeError, MAGIC, Ref, tag};
 use antt_bytes::items::{PNode, Reader, itag, put_ref, read_pnode};
 use antt_terms::Globals;
@@ -44,6 +44,7 @@ use antt_terms::data::{ConSig, DataSig, FieldSig, SortSig};
 use antt_terms::globals::{DataName, DefBody, ItemRef, PreparedItem};
 use antt_terms::level::{Level, LevelParam};
 use antt_terms::record::RecordSig;
+use antt_terms::store::count32;
 use antt_terms::syntax::{
     ConRef, DataId, DefId, Draft, Ix, LevelId, Name, RecordId, SortRef, Terms, Tm, TmId, Written,
 };
@@ -131,7 +132,7 @@ fn as_written(ts: &Terms, roots: &[TmId]) -> (Vec<TmId>, Map<TmId, u32>) {
     // (terms have no cycle, so a node that is met again has been written)
     while let Some((t, children_written)) = work.pop() {
         if children_written {
-            places.insert(t, written.len() as u32);
+            places.insert(t, count32(written.len()));
             written.push(t);
         } else if !places.contains_key(&t) {
             work.push((t, true));
@@ -223,7 +224,7 @@ impl<'g> Encoder<'g> {
         if let Some(&i) = self.string_ix.get(s) {
             return i;
         }
-        let i = self.strings.len() as u32;
+        let i = count32(self.strings.len());
         self.strings.push(s.to_string());
         self.string_ix.insert(s.to_string(), i);
         i
@@ -242,7 +243,7 @@ impl<'g> Encoder<'g> {
         if let Some(&i) = self.level_ix.get(&l) {
             return i;
         }
-        let i = self.levels.len() as u32;
+        let i = count32(self.levels.len());
         self.levels.push(l.clone());
         self.level_ix.insert(l, i);
         i
@@ -261,7 +262,7 @@ impl<'g> Encoder<'g> {
         if let Some(&i) = self.ref_ix.get(&r) {
             return i;
         }
-        let i = self.refs.len() as u32;
+        let i = count32(self.refs.len());
         self.refs.push(r.clone());
         self.ref_ix.insert(r, i);
         i
@@ -371,7 +372,7 @@ impl<'g> Encoder<'g> {
         let own = (first > 0).then(|| its_own(self.g.terms, roots, &nodes, &index));
         for (i, &t) in nodes.iter().enumerate() {
             let at = out.len();
-            self.encode_node(out, t, i as u32, &index, item)?;
+            self.encode_node(out, t, count32(i), &index, item)?;
             if own.as_ref().is_none_or(|own| own[i]) {
                 out[at] |= tag::OWN;
             }
@@ -644,9 +645,9 @@ pub fn encode_with(
     };
     for (k, it) in items.iter().enumerate() {
         match *it {
-            ItemRef::Def(d) => e.local_defs.insert(d, k as u32),
-            ItemRef::Data(x) => e.local_datas.insert(x, k as u32),
-            ItemRef::Record(r) => e.local_records.insert(r, k as u32),
+            ItemRef::Def(d) => e.local_defs.insert(d, count32(k)),
+            ItemRef::Data(x) => e.local_datas.insert(x, count32(k)),
+            ItemRef::Record(r) => e.local_records.insert(r, count32(k)),
         };
     }
     let ts = g.terms;
@@ -983,7 +984,7 @@ impl<'a> Decoder<'a> {
     fn declared_level(&mut self, nparams: usize) -> Result<Level, DecodeError> {
         let i = self.r.index(self.levels.len(), "level")?;
         let l = self.levels[i].clone();
-        if !l.params_below(nparams as u32) {
+        if !l.params_below(count32(nparams)) {
             return Err(self.r.err(format!(
                 "a declaration's universe `{l}` names a level parameter it does not have (it has {nparams})"
             )));
@@ -1095,7 +1096,7 @@ impl<'a> Decoder<'a> {
         most: usize,
         held: &[TmId],
     ) -> Result<Vec<TmId>, DecodeError> {
-        let n = (self.r.uint()? as usize).min(most);
+        let n = place(self.r.uint()?).min(most);
         if n > self.r.left() {
             return Err(self.r.err(format!(
                 "{n} nodes in a body of {} bytes",
@@ -1138,7 +1139,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn child(&mut self, i: usize, ids: &[TmId]) -> Result<TmId, DecodeError> {
-        let d = self.r.uint()? as usize;
+        let d = self.r.size()?;
         if d == 0 || d > i {
             return Err(self.r.err(format!("node {i}: a child at distance {d}")));
         }
@@ -1147,7 +1148,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn level_args(&mut self, ts: &Terms) -> Result<antt_terms::syntax::LevelArgs, DecodeError> {
-        let n = self.r.uint()? as usize;
+        let n = self.r.size()?;
         if n > self.r.left() {
             return Err(self.r.err("a level-argument run longer than the body"));
         }
@@ -1169,7 +1170,7 @@ impl<'a> Decoder<'a> {
         what: &str,
         ok: impl Fn(usize) -> bool,
     ) -> Result<antt_terms::syntax::Args, DecodeError> {
-        let n = self.r.uint()? as usize;
+        let n = self.r.size()?;
         // (entries may repeat one child, so `i` does not bound `n`; the bytes left do)
         if n > self.r.left() || !ok(n) {
             return Err(self.r.err(format!("node {i}: a {what} run of length {n}")));
@@ -1228,7 +1229,7 @@ impl<'a> Decoder<'a> {
             }
             tag::APP => Tm::App(self.child(i, ids)?, self.child(i, ids)?),
             tag::RECTY | tag::REC => {
-                let n = self.r.uint()? as usize;
+                let n = self.r.size()?;
                 if n > self.r.left() {
                     return Err(self.r.err(format!("node {i}: {n} fields")));
                 }
@@ -1271,7 +1272,7 @@ impl<'a> Decoder<'a> {
                         "node {i}: a literal of the native extension `{name}`, which this session has not enabled"
                     )));
                 };
-                let n = self.r.uint()? as usize;
+                let n = self.r.size()?;
                 let bytes = self.r.take(n)?;
                 Tm::Lit(
                     ts.lit(antt_terms::syntax::Lit {
@@ -1388,7 +1389,7 @@ impl<'a> Decoder<'a> {
 
     /// (name, term) pairs: a parameter or index telescope, a field's domains.
     fn telescope(&mut self, ids: &[TmId]) -> Result<Vec<(String, TmId)>, DecodeError> {
-        let n = self.r.uint()? as usize;
+        let n = self.r.size()?;
         if n > self.r.left() {
             return Err(self.r.err("a telescope longer than the body"));
         }
@@ -1401,7 +1402,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn level_names(&mut self) -> Result<Vec<String>, DecodeError> {
-        let n = self.r.uint()? as usize;
+        let n = self.r.size()?;
         if n > self.r.left() {
             return Err(self.r.err("more level parameters than bytes"));
         }
@@ -1409,7 +1410,7 @@ impl<'a> Decoder<'a> {
     }
 
     fn node_list(&mut self, ids: &[TmId]) -> Result<Vec<TmId>, DecodeError> {
-        let n = self.r.uint()? as usize;
+        let n = self.r.size()?;
         if n > self.r.left() {
             return Err(self.r.err("a term list longer than the body"));
         }
@@ -1420,7 +1421,7 @@ impl<'a> Decoder<'a> {
         let level_names = self.level_names()?;
         let level = self.declared_level(level_names.len())?;
         let params = self.telescope(ids)?;
-        let ns = self.r.uint()? as usize;
+        let ns = self.r.size()?;
         if ns > self.r.left() {
             return Err(self.r.err("more sorts than bytes"));
         }
@@ -1430,7 +1431,7 @@ impl<'a> Decoder<'a> {
             let indices = self.telescope(ids)?;
             sorts.push(SortSig { name, indices });
         }
-        let nc = self.r.uint()? as usize;
+        let nc = self.r.size()?;
         if nc > self.r.left() {
             return Err(self.r.err("more constructors than bytes"));
         }
@@ -1438,7 +1439,7 @@ impl<'a> Decoder<'a> {
         for _ in 0..nc {
             // (a constructor's kernel name carries its module like a sort's: mapped alike)
             let name = self.kernel_name()?;
-            let nf = self.r.uint()? as usize;
+            let nf = self.r.size()?;
             if nf > self.r.left() {
                 return Err(self.r.err("more fields than bytes"));
             }
@@ -1469,14 +1470,14 @@ impl<'a> Decoder<'a> {
             }
             let sort = self.r.u32()?;
             let target_indices = self.node_list(ids)?;
-            let nd = self.r.uint()? as usize;
+            let nd = self.r.size()?;
             if nd > self.r.left() {
                 return Err(self.r.err("more dimensions than bytes"));
             }
             let dims: Vec<String> = (0..nd)
                 .map(|_| self.string().map(str::to_string))
                 .collect::<Result<_, _>>()?;
-            let nb = self.r.uint()? as usize;
+            let nb = self.r.size()?;
             if nb > self.r.left() {
                 return Err(self.r.err("more faces than bytes"));
             }
@@ -1529,7 +1530,7 @@ impl<'a> Decoder<'a> {
 /// install a signature shape the text body could not even spell. An admitted signature never
 /// has such a reference, so an honest file never fails this.
 fn own_references_ok(ts: &Terms, sig: &DataSig, own: DataId) -> Result<(), String> {
-    let nsorts = sig.sorts.len() as u32;
+    let nsorts = count32(sig.sorts.len());
     let names_own = |tm: Tm| match tm {
         Tm::DataTy(s, _) | Tm::Elim(s, _) => s.data == own,
         Tm::Con(c, _) | Tm::PathCon(c, _) => c.data == own,
@@ -1613,7 +1614,7 @@ fn resolve(g: Source<'_>, r: &Ref) -> Result<Target, String> {
                     .find(|&c| *decl.cons[c as usize].name == **cn)
                     .ok_or_else(|| format!("data type `{sn}` has no constructor `{cn}`"))?;
                 let c = ConRef { data: s.data, con };
-                Target::Con(c, decl.cons[con as usize].fields.len() as u32)
+                Target::Con(c, count32(decl.cons[con as usize].fields.len()))
             }
             _ => return Err(format!("no data type `{sn}` is installed")),
         },
@@ -1769,7 +1770,7 @@ impl Receiver for Preparing<'_> {
     fn shared(&mut self, k: usize, tm: Tm) -> Result<TmId, Option<(TmId, u32)>> {
         let row = self.row(Some(tm), sum_of(tm)).map_err(|_| None)?;
         let (first, _, taken_by, more) = self.made[row].as_mut().expect("a full row");
-        if std::mem::replace(taken_by, k as u32) != k as u32 {
+        if std::mem::replace(taken_by, count32(k)) != count32(k) {
             *more = 0;
             return Ok(*first);
         }
@@ -1787,7 +1788,7 @@ impl Receiver for Preparing<'_> {
                 Some((*first, *more))
             }
             Err(row) => {
-                self.made[row] = Some((node, sum, k as u32, 0));
+                self.made[row] = Some((node, sum, count32(k), 0));
                 self.widen();
                 None
             }
@@ -1967,7 +1968,7 @@ fn read_items(
         runs,
         above_new: false,
     };
-    let n = d.r.uint()? as usize;
+    let n = d.r.size()?;
     if n > d.r.left() {
         return Err(d.r.err("more items than bytes"));
     }
@@ -2032,7 +2033,7 @@ impl Decoder<'_> {
                     }
                 }
                 let level_names = d.level_names()?;
-                let of_the_type = d.r.uint()? as usize;
+                let of_the_type = d.r.size()?;
                 let (ty, body) = if statement_alone && kind == itag::DEF {
                     let ids = d.first_nodes(rx, k, of_the_type, &[])?;
                     let ty = ids.last().filter(|_| ids.len() == of_the_type);
@@ -2082,7 +2083,7 @@ impl Decoder<'_> {
             }
             itag::DATA => {
                 let id = rx.data_id(k).map_err(|m| d.r.err(m))?;
-                d.current_data = Some((k as u32, id));
+                d.current_data = Some((count32(k), id));
                 let sig = {
                     let ids = d.nodes(rx, k)?;
                     let sig = d.data_sig(&ids)?;
@@ -2091,8 +2092,8 @@ impl Decoder<'_> {
                 };
                 d.current_data = None;
                 d.local_cons.insert(
-                    k as u32,
-                    sig.cons.iter().map(|c| c.fields.len() as u32).collect(),
+                    count32(k),
+                    sig.cons.iter().map(|c| count32(c.fields.len())).collect(),
                 );
                 let got = rx.data(k, sig).map_err(|m| d.r.err(m))?;
                 assert_eq!(
@@ -2173,7 +2174,7 @@ impl Opened {
             pos: 0,
         };
         let tables = read_tables(&mut r)?;
-        let n = r.uint()? as usize;
+        let n = r.size()?;
         if n != begins.len() || begins.first().is_some_and(|first| *first != r.pos) {
             return Err(r.err(format!(
                 "the body holds {n} items from byte {}, and its directory lists {} from byte {:?}",
@@ -2294,7 +2295,7 @@ impl Opened {
             }
             d.kernel_name()?;
             d.level_names()?;
-            let of_the_type = d.r.uint()? as usize;
+            let of_the_type = d.r.size()?;
             // (the type's nodes are those that came with the statement, so the two share as they would have)
             let Some(ItemRef::Def(def)) = d.local[k] else {
                 return Err(d.r.err(format!("item {k} has not come in")));
@@ -2383,7 +2384,7 @@ impl Opened {
     pub fn forget_the_latest(&mut self) {
         for k in std::mem::take(&mut self.latest) {
             self.local[k] = None;
-            self.local_cons.remove(&(k as u32));
+            self.local_cons.remove(&count32(k));
         }
     }
 }
@@ -2945,7 +2946,7 @@ pub fn print_passing_over(
                 .map_or_else(|| stand_in(&marks, &format!("α{}", p.0)), |s| quote(s))
         })
     };
-    let n_items = r.uint()? as usize;
+    let n_items = r.size()?;
     if n_items > r.left() {
         return Err(r.err("more items than bytes"));
     }
@@ -2964,7 +2965,7 @@ pub fn print_passing_over(
             itag::DEF | itag::ASSUMED | itag::SEALED | itag::SYMBOL | itag::STATED
         ) {
             let name = tables.strings[r.index(tables.strings.len(), "string")?];
-            let nl = r.uint()? as usize;
+            let nl = r.size()?;
             for _ in 0..nl.min(bytes.len()) {
                 level_names.push(tables.strings[r.index(tables.strings.len(), "string")?]);
             }
@@ -2974,7 +2975,7 @@ pub fn print_passing_over(
             done_names.push(name.to_string());
         }
         // the nodes, standalone
-        let n = r.uint()? as usize;
+        let n = r.size()?;
         if n > r.left() {
             return Err(r.err("more nodes than bytes"));
         }
@@ -2990,7 +2991,7 @@ pub fn print_passing_over(
             .iter()
             .filter(|n| n.tag == tag::RECTY)
             .flat_map(|n| n.ops.iter().skip(1).step_by(2))
-            .filter_map(|s| tables.strings.get(*s as usize).copied())
+            .filter_map(|s| tables.strings.get(place(*s)).copied())
             .collect();
         labels.sort_unstable();
         labels.dedup();
@@ -2999,7 +3000,7 @@ pub fn print_passing_over(
             nodes: &nodes,
             item_names: &item_names,
             item_cons: &item_cons,
-            me: k as u32,
+            me: count32(k),
             own_sorts: &own_sorts,
             own_cons: &own_cons,
             visits: &visits,
@@ -3063,14 +3064,14 @@ pub fn print_passing_over(
                 // re-read the signature by hand (there is no arena here, so not through Decoder)
                 if kind == itag::RECORD {
                     let name = tables.strings[r.index(tables.strings.len(), "string")?];
-                    let nl = r.uint()? as usize;
+                    let nl = r.size()?;
                     for _ in 0..nl.min(bytes.len()) {
                         level_names.push(tables.strings[r.index(tables.strings.len(), "string")?]);
                     }
                     let level = &tables.levels[r.index(tables.levels.len(), "level")?];
                     let mut env = InScope::default();
                     let mut params = String::new();
-                    let np = r.uint()? as usize;
+                    let np = r.size()?;
                     for _ in 0..np.min(bytes.len()) {
                         let x = tables.strings[r.index(tables.strings.len(), "string")?];
                         let t = r.index(n, "node")?;
@@ -3095,7 +3096,7 @@ pub fn print_passing_over(
                         quote(name),
                         level_text(level, &level_names)
                     );
-                    let nf = r.uint()? as usize;
+                    let nf = r.size()?;
                     for _ in 0..nf.min(bytes.len()) {
                         let f = tables.strings[r.index(tables.strings.len(), "string")?];
                         let t = r.index(n, "node")?;
@@ -3105,14 +3106,14 @@ pub fn print_passing_over(
                     out.push('\n');
                     done_names.push(name.to_string());
                 } else {
-                    let nl = r.uint()? as usize;
+                    let nl = r.size()?;
                     for _ in 0..nl.min(bytes.len()) {
                         level_names.push(tables.strings[r.index(tables.strings.len(), "string")?]);
                     }
                     let level = &tables.levels[r.index(tables.levels.len(), "level")?];
                     let mut penv = InScope::default();
                     let mut params = String::new();
-                    let np = r.uint()? as usize;
+                    let np = r.size()?;
                     for _ in 0..np.min(bytes.len()) {
                         let x = tables.strings[r.index(tables.strings.len(), "string")?];
                         let t = r.index(n, "node")?;
@@ -3120,12 +3121,12 @@ pub fn print_passing_over(
                             &format!(" ({} : {})", quote(x), p.term(t, &level_names, &mut penv));
                         penv.push(Bound::Name(x.to_string()));
                     }
-                    let ns = r.uint()? as usize;
+                    let ns = r.size()?;
                     let mut sorts: Vec<String> = Vec::new();
                     let mut sort_heads: Vec<String> = Vec::new();
                     for _ in 0..ns.min(bytes.len()) {
                         let sname = tables.strings[r.index(tables.strings.len(), "string")?];
-                        let ni = r.uint()? as usize;
+                        let ni = r.size()?;
                         let mut env = penv.clone();
                         let mut tele = String::new();
                         for _ in 0..ni.min(bytes.len()) {
@@ -3161,10 +3162,10 @@ pub fn print_passing_over(
                         )
                     };
                     out += &format!("data{lv}{params} {} where\n", sort_heads.join(" | "));
-                    let nc = r.uint()? as usize;
+                    let nc = r.size()?;
                     for _ in 0..nc.min(bytes.len()) {
                         let cname = tables.strings[r.index(tables.strings.len(), "string")?];
-                        let nf = r.uint()? as usize;
+                        let nf = r.size()?;
                         // the external scope (parameters + external fields) and the full one
                         let mut ext_env = penv.clone();
                         let mut all_env = penv.clone();
@@ -3183,7 +3184,7 @@ pub fn print_passing_over(
                                 itag::FIELD_REC => {
                                     let x =
                                         tables.strings[r.index(tables.strings.len(), "string")?];
-                                    let nd = r.uint()? as usize;
+                                    let nd = r.size()?;
                                     let outside = ext_env.bound.len();
                                     let mut doms = String::new();
                                     for _ in 0..nd.min(bytes.len()) {
@@ -3198,7 +3199,7 @@ pub fn print_passing_over(
                                         ext_env.push(Bound::Name(y.to_string()));
                                     }
                                     let sort = r.u32()? as usize;
-                                    let ni = r.uint()? as usize;
+                                    let ni = r.size()?;
                                     let mut idx = String::new();
                                     for _ in 0..ni.min(bytes.len()) {
                                         let t = r.index(n, "node")?;
@@ -3224,20 +3225,20 @@ pub fn print_passing_over(
                             }
                         }
                         let sort = r.u32()? as usize;
-                        let ni = r.uint()? as usize;
+                        let ni = r.size()?;
                         let mut idx = String::new();
                         for _ in 0..ni.min(bytes.len()) {
                             let t = r.index(n, "node")?;
                             idx += &format!(" {}", p.term(t, &level_names, &mut ext_env));
                         }
-                        let nd = r.uint()? as usize;
+                        let nd = r.size()?;
                         let mut dims = String::new();
                         for _ in 0..nd.min(bytes.len()) {
                             let d = tables.strings[r.index(tables.strings.len(), "string")?];
                             dims += &format!("({} : 𝕀) → ", quote(d));
                             all_env.push(Bound::Name(d.to_string()));
                         }
-                        let nb = r.uint()? as usize;
+                        let nb = r.size()?;
                         let mut faces: Vec<String> = Vec::new();
                         for _ in 0..nb.min(bytes.len()) {
                             let phi = r.index(n, "node")?;
@@ -3261,7 +3262,9 @@ pub fn print_passing_over(
                             sort_under(sname, &ext_env.bound),
                             pnames(penv.bound.len(), &ext_env.bound)
                         );
-                        own_cons.borrow_mut().push((sort as u32, cname.to_string()));
+                        own_cons
+                            .borrow_mut()
+                            .push((count32(sort), cname.to_string()));
                     }
                     out.push('\n');
                 }
@@ -3479,7 +3482,7 @@ impl SxPrinter<'_> {
     fn s(&self, i: u64) -> &str {
         self.tables
             .strings
-            .get(i as usize)
+            .get(place(i))
             .copied()
             .unwrap_or_else(|| {
                 self.marks.set(self.marks.get() + 1);
@@ -3487,7 +3490,7 @@ impl SxPrinter<'_> {
             })
     }
     fn level(&self, i: u64, level_names: &[&str]) -> String {
-        match self.tables.levels.get(i as usize) {
+        match self.tables.levels.get(place(i)) {
             Some(l) => l.show_with(&|p: LevelParam| {
                 level_names
                     .get(p.0 as usize)
@@ -3515,7 +3518,7 @@ impl SxPrinter<'_> {
             }
         };
         let unknown = || self.mark("‹?›");
-        match self.tables.refs.get(i as usize) {
+        match self.tables.refs.get(place(i)) {
             Some(Ref::Def(n) | Ref::Sort(n) | Ref::Record(n)) => quote(n),
             Some(Ref::Con(s, c)) => format!("{}.{}", quote(s), quote(c)),
             Some(Ref::LocalDef(k) | Ref::LocalRecord(k)) => names(*k)
@@ -3542,7 +3545,7 @@ impl SxPrinter<'_> {
     fn variable_at(&self, i: usize, env: &InScope) -> Option<usize> {
         match self.nodes.get(i)? {
             PNode { tag: tag::VAR, ops } => {
-                (env.bound.len()).checked_sub((*ops.first()? as usize).checked_add(1)?)
+                (env.bound.len()).checked_sub(place(*ops.first()?).checked_add(1)?)
             }
             _ => None,
         }
@@ -3603,7 +3606,7 @@ impl SxPrinter<'_> {
         // a child is a back-distance 1 ≤ Δ ≤ i; anything else (which the loader refuses) prints
         // as a marker rather than recursing — Δ = 0 would be this node itself
         let ch = |k: usize| -> usize {
-            match o.get(k).copied().unwrap_or(0) as usize {
+            match place(o.get(k).copied().unwrap_or(0)) {
                 d if d >= 1 && d <= i => i - d,
                 _ => usize::MAX,
             }
@@ -3627,7 +3630,7 @@ impl SxPrinter<'_> {
         macro_rules! run {
             ($head:literal, $from:expr) => {{
                 out.push_str(concat!("(", $head, " "));
-                for k in 0..o.get($from).copied().unwrap_or(0) as usize {
+                for k in 0..place(o.get($from).copied().unwrap_or(0)) {
                     if k > 0 {
                         out.push(' ');
                     }
@@ -3659,7 +3662,7 @@ impl SxPrinter<'_> {
             ($head:literal) => {{
                 out.push_str(concat!("(", $head, " "));
                 out.push_str(&self.reference(o[0]));
-                for k in 0..o.get(1).copied().unwrap_or(0) as usize {
+                for k in 0..place(o.get(1).copied().unwrap_or(0)) {
                     out.push(' ');
                     out.push_str(&self.level(o.get(2 + k).copied().unwrap_or(0), lv));
                 }
@@ -3668,7 +3671,7 @@ impl SxPrinter<'_> {
         }
         match node.tag {
             tag::VAR => {
-                let ix = o[0] as usize;
+                let ix = place(o[0]);
                 // (an index no scope reaches, in a malformed file as large as it likes)
                 match (ix.checked_add(1)).and_then(|n| env.bound.len().checked_sub(n)) {
                     Some(l) => out.push_str(&env.variable(l, false)),
@@ -3704,7 +3707,7 @@ impl SxPrinter<'_> {
                     "(rec "
                 });
                 let depth = env.bound.len();
-                for k in 0..o[0] as usize {
+                for k in 0..place(o[0]) {
                     if k > 0 {
                         out.push(' ');
                     }
@@ -3743,7 +3746,7 @@ impl SxPrinter<'_> {
             tag::CON => {
                 out.push_str("(con ");
                 out.push_str(&self.reference(o[0]));
-                for k in 0..o.get(1).copied().unwrap_or(0) as usize {
+                for k in 0..place(o.get(1).copied().unwrap_or(0)) {
                     out.push(' ');
                     child!(2 + k);
                 }
@@ -3792,7 +3795,7 @@ impl SxPrinter<'_> {
             tag::OUTS => form!("out_s", 0),
             // the children two by two: `(sys (φ t) (ψ u))`
             tag::SYS => {
-                let n = o.first().copied().unwrap_or(0) as usize;
+                let n = place(o.first().copied().unwrap_or(0));
                 out.push_str("(sys");
                 for k in 0..n {
                     out.push_str(if k % 2 == 0 { " (" } else { " " });

@@ -189,22 +189,36 @@ impl<'a> Reader<'a> {
         let v = self.uint()?;
         u32::try_from(v).map_err(|_| self.err(format!("{v} does not fit 32 bits")))
     }
+    /// A number that is a count, a length or a place, as the machine's word. An error where it does not fit one: it is never cut to what does.
+    #[inline]
+    pub fn size(&mut self) -> Result<usize, DecodeError> {
+        let v = self.uint()?;
+        usize::try_from(v).map_err(|_| self.err(format!("{v} is no size on this machine")))
+    }
     /// A count or index below `bound` (`what` names it in the error).
     #[inline]
     pub fn index(&mut self, bound: usize, what: &str) -> Result<usize, DecodeError> {
-        let v = self.uint()? as usize;
-        if v < bound {
-            Ok(v)
-        } else {
-            Err(self.err(format!("{what} {v} out of range (there are {bound})")))
+        let v = self.uint()?;
+        match usize::try_from(v) {
+            Ok(v) if v < bound => Ok(v),
+            _ => Err(self.err(format!("{what} {v} out of range (there are {bound})"))),
+        }
+    }
+    /// A count of things that are still to come, each of which takes at least a byte: at most [`Reader::left`], or the error that
+    /// names `what`. So a count is never cut to the machine's word, and none sizes an allocation past the bytes that are there.
+    #[inline]
+    pub fn count(&mut self, what: &str) -> Result<usize, DecodeError> {
+        let v = self.uint()?;
+        match usize::try_from(v) {
+            Ok(v) if v <= self.left() => Ok(v),
+            _ => Err(self.err(what)),
         }
     }
     #[inline]
     pub fn str(&mut self) -> Result<&'a str, DecodeError> {
-        let n = self.uint()? as usize;
-        let end = self
-            .pos
-            .checked_add(n)
+        let n = self.uint()?;
+        let end = (usize::try_from(n).ok())
+            .and_then(|n| self.pos.checked_add(n))
             .filter(|&e| e <= self.bytes.len())
             .ok_or_else(|| self.err("a string runs past the end of the body"))?;
         let s = std::str::from_utf8(&self.bytes[self.pos..end])
@@ -308,10 +322,7 @@ pub type MakesALevel<'a, L> = &'a dyn Fn(u64, &[(u32, u64)]) -> Option<L>;
 
 fn read_level<L>(r: &mut Reader<'_>, level: MakesALevel<'_, L>) -> Result<L, DecodeError> {
     let n = r.uint()?;
-    let k = r.uint()? as usize;
-    if k > r.left() {
-        return Err(r.err("a level with more summands than bytes"));
-    }
+    let k = r.count("a level with more summands than bytes")?;
     let mut params = Vec::with_capacity(k);
     for _ in 0..k {
         params.push((r.u32()?, r.uint()?));
@@ -334,26 +345,17 @@ pub fn read_tables<'a, L>(
         return Err(r.err("not an artifact body (bad magic)"));
     }
     r.pos = 4;
-    let ns = r.uint()? as usize;
-    if ns > r.left() {
-        return Err(r.err("more strings than bytes"));
-    }
+    let ns = r.count("more strings than bytes")?;
     let mut strings = Vec::with_capacity(ns);
     for _ in 0..ns {
         strings.push(r.str()?);
     }
-    let nl = r.uint()? as usize;
-    if nl > r.left() {
-        return Err(r.err("more levels than bytes"));
-    }
+    let nl = r.count("more levels than bytes")?;
     let mut levels = Vec::with_capacity(nl);
     for _ in 0..nl {
         levels.push(read_level(r, level)?);
     }
-    let nr = r.uint()? as usize;
-    if nr > r.left() {
-        return Err(r.err("more references than bytes"));
-    }
+    let nr = r.count("more references than bytes")?;
     let mut refs = Vec::with_capacity(nr);
     for _ in 0..nr {
         refs.push(read_ref(r, ns, &strings)?);
@@ -382,7 +384,7 @@ pub fn read_pnode(r: &mut Reader<'_>, i: usize) -> Result<PNode, DecodeError> {
         // `lead` operands, then a length-prefixed run
         let mut v: Vec<u64> = (0..lead).map(|_| r.uint()).collect::<Result<_, _>>()?;
         let len = r.uint()?;
-        if len as usize > r.left() {
+        if !usize::try_from(len).is_ok_and(|len| len <= r.left()) {
             return Err(r.err(format!("node {i}: a run of length {len}")));
         }
         v.push(len);
@@ -419,13 +421,15 @@ pub fn read_pnode(r: &mut Reader<'_>, i: usize) -> Result<PNode, DecodeError> {
         tag::LIT => {
             let (ext, len) = (r.uint()?, r.uint()?);
             let mut v = vec![ext, len];
-            v.extend(r.take(len as usize)?.iter().map(|&b| u64::from(b)));
+            // (a length that is no size here is past the body's end, and `take` says so)
+            let payload = r.take(usize::try_from(len).unwrap_or(usize::MAX))?;
+            v.extend(payload.iter().map(|&b| u64::from(b)));
             v
         }
         tag::RECTY | tag::REC => {
             let len = r.uint()?;
             let mut v = vec![len];
-            for _ in 0..(len as usize).min(r.bytes.len()) {
+            for _ in 0..usize::try_from(len).map_or(r.bytes.len(), |len| len.min(r.bytes.len())) {
                 v.push(r.uint()?);
                 v.push(r.uint()?);
             }
@@ -443,4 +447,112 @@ pub fn read_pnode(r: &mut Reader<'_>, i: usize) -> Result<PNode, DecodeError> {
         other => return Err(r.err(format!("node {i}: unknown term tag {other}"))),
     };
     Ok(PNode { tag: t, ops })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reader;
+    use crate::bytes::put_uint;
+
+    fn bytes(numbers: &[u64], rest: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        numbers.iter().for_each(|n| put_uint(&mut out, *n));
+        out.extend_from_slice(rest);
+        out
+    }
+
+    /// A count of things to come is held to the bytes that are left. So 2³² + 2, whose low 32 bits are 2, is refused where two bytes are left.
+    #[test]
+    fn a_count_within_the_bytes_left_is_taken_and_a_larger_one_is_refused_and_never_cut() {
+        let body = bytes(&[2], &[0, 0]);
+        let mut r = Reader {
+            bytes: &body,
+            pos: 0,
+        };
+        assert_eq!(
+            r.count("more things than bytes").map_err(|e| e.message),
+            Ok(2)
+        );
+        for count in [3, u64::from(u32::MAX), (1 << 32) + 2, u64::MAX] {
+            let body = bytes(&[count], &[0, 0]);
+            let mut r = Reader {
+                bytes: &body,
+                pos: 0,
+            };
+            let said = r.count("more things than bytes").map_err(|e| e.message);
+            assert_eq!(said, Err("more things than bytes".to_string()), "{count}");
+        }
+    }
+
+    /// An index is held to its bound as the whole number.
+    #[test]
+    fn an_index_below_its_bound_is_taken_and_one_whose_low_bits_are_below_it_is_refused() {
+        let body = bytes(&[4], &[]);
+        assert_eq!(
+            Reader {
+                bytes: &body,
+                pos: 0
+            }
+            .index(5, "item")
+            .map_err(|e| e.message),
+            Ok(4)
+        );
+        for index in [5, (1 << 32) + 4, u64::MAX] {
+            let body = bytes(&[index], &[]);
+            let said = Reader {
+                bytes: &body,
+                pos: 0,
+            }
+            .index(5, "item")
+            .map_err(|e| e.message);
+            assert_eq!(
+                said,
+                Err(format!("item {index} out of range (there are 5)"))
+            );
+        }
+    }
+
+    /// A text's length is the whole number: 2³² + 1 is past the body's end, where one byte would be there for its low bits.
+    #[test]
+    fn a_text_within_the_body_is_read_and_a_length_of_more_than_32_bits_runs_past_its_end() {
+        let body = bytes(&[1], b"a");
+        assert_eq!(
+            Reader {
+                bytes: &body,
+                pos: 0
+            }
+            .str()
+            .map_err(|e| e.message),
+            Ok("a")
+        );
+        let body = bytes(&[(1 << 32) + 1], b"a");
+        let said = Reader {
+            bytes: &body,
+            pos: 0,
+        }
+        .str()
+        .map_err(|e| e.message);
+        assert_eq!(
+            said,
+            Err("a string runs past the end of the body".to_string())
+        );
+        let body = bytes(&[(1 << 32) + 1], &[]);
+        assert_eq!(
+            Reader {
+                bytes: &body,
+                pos: 0
+            }
+            .size()
+            .map_err(|e| e.message),
+            Ok((1 << 32) + 1)
+        );
+        let body = bytes(&[(1 << 32) + 1], &[]);
+        let said = Reader {
+            bytes: &body,
+            pos: 0,
+        }
+        .u32()
+        .map_err(|e| e.message);
+        assert_eq!(said, Err("4294967297 does not fit 32 bits".to_string()));
+    }
 }

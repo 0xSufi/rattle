@@ -11,7 +11,7 @@
 #   ./devloop.sh antt-terms   # one crate (--landing applies to it too)
 #   FMT_CHECK=1 ./devloop.sh   # reviewers: check formatting and Cargo.lock instead of rewriting them
 #
-# Steps, in the order of the log: the lock fits (under FMT_CHECK) -> fmt -> every debug-only check has its row -> docs/elaborator/codes/ is what the sources declare -> the editor's grammar matches the table of words -> the spelling is American -> the nesting floor's tool passes its own cases -> the tool that runs the tests passes its own cases -> the tool that pastes prints back passes its own cases -> the faults that tools/statement-faults plants still fit -> the faults that tools/match-faults plants still fit -> the tool that sweeps sketches passes its own cases -> the tool that makes long mismatches passes its own cases -> the tool that runs right texts under ladders of limits passes its own cases -> no `use` path below a library's root begins with a module of the library's top -> the test programs are built -> clippy -D warnings -> the build with a second kernel compiles -> antt-elab with each of the two audits, and their tests -> the controls of the second reading -> antt-judge's tests in its three test builds -> the release profile compiles -> the crates that Rattle links compile as Rattle builds them -> the tests of API misuse with
+# Steps, in the order of the log: the lock fits (under FMT_CHECK) -> fmt -> every debug-only check has its row -> docs/elaborator/codes/ is what the sources declare -> the editor's grammar matches the table of words -> the spelling is American -> the nesting floor's tool passes its own cases -> the tool that runs the tests passes its own cases -> the tool that pastes prints back passes its own cases -> the faults that tools/statement-faults plants still fit -> the faults that tools/match-faults plants still fit -> the tool that sweeps sketches passes its own cases -> the tool that makes long mismatches passes its own cases -> the tool that runs right texts under ladders of limits passes its own cases -> the tool that counts the narrowing casts passes its own cases -> no `use` path below a library's root begins with a module of the library's top -> the test programs are built -> clippy -D warnings -> the build with a second kernel compiles -> antt-elab with each of the two audits, and their tests -> the controls of the second reading -> antt-judge's tests in its three test builds -> the release profile compiles -> the crates that Rattle links compile as Rattle builds them -> the tests of API misuse with
 # debug assertions off -> test
 # -> antt-appendvec and the kernels' unsafe code are unchanged since Miri last passed
 # them -> the one dependency of antt-terms -> antt-judge's two, and no global state -> what the proved kernel links, and its global state -> what the elaborator's four crates link, and no global state -> addresses as keys -> antt-core links no elaborator -> unsafe code -> dependency allowlist -> trusted admission granted in one
@@ -225,6 +225,11 @@ echo "== the tool that runs right texts under ladders of limits passes its own c
 # that checked nothing: a ladder that was never met, a wrong text that is not counted. It builds nothing and runs no antt, so it stands early.
 python3 tools/limit-ladder/limit_ladder.py --cases
 
+echo "== the tool that counts the narrowing casts passes its own cases (tools/cast-audit/cast_audit.py --cases)"
+# Lines as clippy writes them show that it fails where a crate's count rises, where a clean crate has a cast and where an excuse is new,
+# and that it counts neither a kernel's casts nor a test's. It builds nothing, so it stands early. The counts themselves are held further down.
+python3 tools/cast-audit/cast_audit.py --cases
+
 echo "== no \`use\` path below a library's root begins with a module of the library's top (tools/own-library-paths/own_library_paths.py)"
 # A path's first name is to be looked up in the scope of the module that writes it, where a module at the top
 # of the library is not in scope. The tool prints each line that is to change; without --check it rewrites them. It reads the texts of the
@@ -266,6 +271,16 @@ the_recursion_audit() {
   # after it may have gone back into its cycle, and on an entry that excuses nothing. Its README says what to do.
   tools/recursion-audit/audit.sh "${ISOLATED}/recursion-audit"
   echo "   ok"
+}
+
+the_cast_audit() {
+  apart_and_small
+  echo "== no crate outside the kernels has more narrowing casts than its row allows (tools/cast-audit/cast_audit.py --check)"
+  # `x as u32` of a count that 32 bits cannot say is another count, and nothing says so. The crates that read files, write them and keep
+  # the session's tables deny such casts at their roots, so clippy above holds them. The tool runs clippy once more with the three lints
+  # as warnings, and holds every other crate outside the kernels to the count in tools/cast-audit/counts.txt, which may fall and never
+  # rise. In directories of its own: with other lints, clippy would check every crate of the lane above again, each time.
+  python3 tools/cast-audit/cast_audit.py --check
 }
 
 clippy() {
@@ -321,6 +336,14 @@ the_release_profile() {
       -p antt-tree -p antt-values -p antt-refiner -p antt-tactics -p antt-elab --lib -- -D warnings)
     echo "== the crates that Rattle links compile as Rattle builds them, without a warning (${AS_RATTLE[*]})"
     "${AS_RATTLE[@]}"
+    if [[ -n "$OF_A_KERNEL" ]]; then
+      # Rattle's antt asks the proved kernel after each yes, unless its build is told otherwise (rattle/README.md, "Two kernels").
+      # So there antt-elab is compiled with the flag of tools/cfg/recheck.toml, over the proved kernel's crates.
+      AS_RATTLE=(cargo clippy --release --config tools/cfg/recheck.toml -p antt-proved-wide -p antt-proved-store -p antt-proved-kernel -p antt-proved
+        -p antt-elab --lib -- -D warnings)
+      echo "== and with the second kernel, as Rattle asks it (${AS_RATTLE[*]})"
+      "${AS_RATTLE[@]}"
+    fi
   fi
 
   if [[ -n "$API_MISUSE" ]]; then
@@ -342,6 +365,8 @@ lane clippy clippy
 for l in "${AUDITS[@]}"; do lane "$l" "$l"; done
 lane release the_release_profile
 lane recursion-audit the_recursion_audit
+# (it counts every crate, so it runs where every crate is in scope)
+[[ -n "$CRATE" ]] || lane cast-audit the_cast_audit
 
 echo "== the test programs are built (tools/par-tests/par_tests.py build); the long steps run in the background and are reported further down"
 # Every target of the packages in scope but those that --landing leaves out, so that a test file added
@@ -618,6 +643,7 @@ python3 tools/invisible-characters/invisible_characters.py --check
 echo "   ok"
 
 join recursion-audit
+[[ -n "$CRATE" ]] || join cast-audit
 
 echo "== private names in public signatures (tools/private-exposure; warn-only)"
 # Why it matters and how it counts: the tool's docstring. Warn-only: what it finds never fails the

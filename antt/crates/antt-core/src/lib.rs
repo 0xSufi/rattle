@@ -1,12 +1,21 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! A checker with no elaborator (docs/core-checker.md). The proved kernel, the new one or each in turn checks, from nothing, the items of core texts (`.core.antt`) and of the whole checked files in folders
+//! A checker with no elaborator (docs/core-checker.md). Each kernel in turn, the new one and then the proved one, or one of them alone if `--kernel` says so, checks from nothing the items of core texts (`.core.antt`) and of the whole checked files in folders
 //! and `ar` archives (`.a`). An input must follow those that it uses.
 //!
 //! Exit status 0 says: every item of those texts and files was checked, and there was one; no axiom is used that `--allow-axioms` does not name; no file that was read says that
 //! something is missing; each name after `--show` is defined; all that was printed is whole, but for large bodies that no other check used and no axiom's statement reaches (under `--hashes` no text is printed). It does not say that a project is accepted: a module that antt refused may have no file, or an old one.
 #![forbid(unsafe_code)]
+// A count is never cut to fewer bits without a word here (docs/narrowing-casts.md): outside the tests a narrowing `as` does not compile.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss
+    )
+)]
 
 mod built_in;
 mod direct;
@@ -33,10 +42,10 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-const USAGE: &str = "usage: antt-core [--kernel proved|new|both] [-j N] [--step-limit N] [--memory-limit SIZE] [--stack-size SIZE] [--arena-nodes N] [--process-memory SIZE] [--allow-native-ext EXT,…] [--allow-axioms NAME,…] [--show NAME]… [--hashes] INPUT…; \
-    an INPUT is a file X.core.antt, a folder of .oantt files or an archive X.a; exit status 0 checked, 1 refused, 2 called wrongly or a file could not be read, 3 a limit was met";
+const USAGE: &str = "usage: antt-core [--kernel both|proved|new] [-j N] [--step-limit N] [--memory-limit SIZE] [--stack-size SIZE] [--arena-nodes N] [--process-memory SIZE] [--allow-native-ext EXT,…] [--allow-axioms NAME,…] [--show NAME]… [--hashes] INPUT…; \
+    an INPUT is a file X.core.antt, a folder of .oantt files or an archive X.a; by default both kernels check, the main one (new) and then the proved one, and a line `kernel: …` begins the run of each; exit status 0 checked, 1 refused, 2 called wrongly or a file could not be read, 3 a limit was met";
 
 /// The exit status ([`USAGE`]) and the message.
 type Failed = (u8, String);
@@ -77,9 +86,54 @@ fn is_under_prim(name: &str) -> bool {
     name.split('.').next() == Some("Prim")
 }
 
+/// What `--kernel both` asks, and a call with no `--kernel`: the main kernel, and then the proved one.
+const BOTH: [&str; 2] = ["new", "proved"];
+
+/// How a sentence names the kernel that `--kernel` and a line `kernel: …` name by `word`.
+fn named(word: &str) -> String {
+    match word {
+        "new" => "the main kernel".into(),
+        "proved" => "the proved kernel".into(),
+        other => format!("the kernel {other}"),
+    }
+}
+
+/// What a refusal or a limit says more where several kernels were to check: in whose run it came, and of a limit after the first run, how to ask the first kernel alone.
+/// It names the run and not the kernel, since what reads the inputs for a kernel has limits too.
+fn in_the_run_of(kernels: &[&str], kernel: &str, (status, why): Failed) -> Failed {
+    let [first, _, ..] = kernels else {
+        return (status, why);
+    };
+    let what = match status {
+        1 => "refused",
+        3 => "a limit",
+        _ => return (status, why),
+    };
+    let whose = match kernel == *first {
+        true => format!(
+            "{what} in the run of {}, the first; no other kernel was asked",
+            named(kernel)
+        ),
+        false => format!(
+            "{what} in the run of {}, which came after that of {}",
+            named(kernel),
+            named(first)
+        ),
+    };
+    let alone = match status == 3 && kernel != *first {
+        true => format!(
+            ": higher limits may let it end, and --kernel {first} asks {} alone",
+            named(first)
+        ),
+        false => String::new(),
+    };
+    (status, format!("{why} ({whose}{alone})"))
+}
+
 #[derive(Default)]
 struct Asked {
-    kernel: Option<String>,
+    /// the kernels that check, in their order; never empty
+    kernels: Vec<&'static str>,
     jobs: Option<u64>,
     steps: Option<u64>,
     bytes: Option<u64>,
@@ -92,6 +146,8 @@ struct Asked {
     hashes: bool,
     files: Vec<String>,
     busy: Arc<Busy>,
+    /// the kernel whose run it is, for a stop at `--process-memory`; empty before the first, and where one alone was asked
+    now: Arc<Mutex<&'static str>>,
 }
 
 /// Kernels beside the two that are built in, by the words that `--kernel` takes for them.
@@ -118,11 +174,15 @@ fn asked(more: More) -> Result<Asked, Failed> {
                 .ok_or((2, format!("{a} takes a size in MiB or GiB, not {n}")))
         };
         match &*a {
-            "--kernel" => match value()? {
-                k if ["proved", "new", "both"].contains(&&*k) => it.kernel = Some(k),
-                k if more.iter().any(|it| it.0 == k) => it.kernel = Some(k),
-                k => return Err((2, format!("{a} takes proved, new or both, not {k}"))),
-            },
+            "--kernel" => {
+                let k = value()?;
+                let mut alone = BOTH.into_iter().chain(more.iter().map(|it| it.0));
+                it.kernels = match alone.find(|it| *it == k) {
+                    Some(one) => vec![one],
+                    None if k == "both" => BOTH.to_vec(),
+                    None => return Err((2, format!("{a} takes proved, new or both, not {k}"))),
+                };
+            }
             "-j" => it.jobs = Some(count(value()?)?.min(1024)),
             "--step-limit" => it.steps = Some(count(value()?)?),
             "--memory-limit" => it.bytes = Some(size(value()?)?),
@@ -140,6 +200,9 @@ fn asked(more: More) -> Result<Asked, Failed> {
             _ if a.starts_with('-') => return Err((2, format!("{a} is no option; {USAGE}"))),
             _ => it.files.push(a),
         }
+    }
+    if it.kernels.is_empty() {
+        it.kernels = BOTH.to_vec();
     }
     (!it.files.is_empty())
         .then_some(it)
@@ -232,17 +295,14 @@ fn begin(asked: &Asked, stack: StackBudget, kernel: &str, more: More) -> Result<
     limits = asked.steps.map_or(limits, |n| limits.with_max_steps(n));
     limits = asked.bytes.map_or(limits, |n| limits.with_max_bytes(n));
     if let Some(n) = asked.nodes {
-        let n = n.clamp(1 << 16, u64::from(SCRATCH) - 1) as usize;
+        // (as a size: it is below 2³²)
+        let n = usize::try_from(n.clamp(1 << 16, u64::from(SCRATCH) - 1)).unwrap_or(usize::MAX);
         limits = limits.with_arena(ArenaCapacity::with_nodes(n));
     }
     let mut g = Globals::try_with_limits(limits).map_err(|e| (3, e.to_string()))?;
     if let Some(natives) = &asked.natives {
         let set = NativeRegistry::new(antt_native::ALL).select(natives);
         g = g.with_natives(set.map_err(|e| (2, in_words(&e).to_string()))?);
-    }
-    if kernel == "proved" && !cfg!(target_os = "linux") {
-        let why = "the proved kernel runs on Linux alone; use --kernel new";
-        return Err((2, why.into()));
     }
     // (the kernels bind operations by their numbers)
     for (_, it) in g.natives().iter() {
@@ -261,7 +321,9 @@ fn begin(asked: &Asked, stack: StackBudget, kernel: &str, more: More) -> Result<
     };
     // (a pool counts how many of the usual stacks fit under `ulimit`)
     let usual = stack.bytes().div_ceil(antt_terms::STACK_BYTES);
-    let helpers = Pool::new((asked.jobs.unwrap_or(1) as usize - 1) * usual).helpers() / usual;
+    // (at most 1024: `asked`)
+    let jobs = usize::try_from(asked.jobs.unwrap_or(1)).unwrap_or(1024);
+    let helpers = Pool::new((jobs - 1) * usual).helpers() / usual;
     Ok((g, Pool::new(helpers), far, proved))
 }
 
@@ -385,18 +447,23 @@ fn check(
 }
 
 fn check_and_tell(asked: Asked, more: More, stack: StackBudget) -> Result<(), Failed> {
-    let kernels = match asked.kernel.as_deref() {
-        Some("both") => &["new", "proved"][..],
-        kernel => &[kernel.unwrap_or("proved")],
-    };
-    let mut left = 0;
-    for kernel in kernels {
-        if asked.kernel.is_some() {
-            say(format!("kernel: {kernel}"))?;
+    let kernels = &asked.kernels[..];
+    // (said before the main kernel has checked for nothing)
+    if kernels.contains(&"proved") && !cfg!(target_os = "linux") {
+        let why = "the proved kernel runs on Linux alone, and both kernels check unless --kernel names one; use --kernel new";
+        return Err((2, why.into()));
+    }
+    let (mut left, mut met) = (0, Vec::new());
+    for &kernel in kernels {
+        // (each run has this line, so that what is printed says which kernels checked)
+        say(format!("kernel: {kernel}"))?;
+        if kernels.len() > 1 {
+            *asked.now.lock().unwrap_or_else(|it| it.into_inner()) = kernel;
         }
-        let (begun, tells) = (
+        let (begun, tells, before) = (
             || begin(&asked, stack, kernel, more),
-            Some(kernel) == kernels.last(),
+            Some(&kernel) == kernels.last(),
+            left,
         );
         let (mut later, mut alone) = (true, asked.jobs.unwrap_or(1) == 1);
         let fell = loop {
@@ -404,18 +471,40 @@ fn check_and_tell(asked: Asked, more: More, stack: StackBudget) -> Result<(), Fa
                 Ok(ended) => break ended.map(|()| None)?,
                 Err(Fell::Opened) => assert!(std::mem::take(&mut later), "no body was held back"),
                 Err(Fell::Crowded(_)) if !alone => alone = true,
-                Err(Fell::Full(why)) => return Err(why),
+                Err(Fell::Full(why)) => return Err(in_the_run_of(kernels, kernel, why)),
                 Err(Fell::Crowded(why) | Fell::Said(why)) => break Some(why),
             }
         };
         if let Some(why) = fell {
-            return in_order(&asked, begun()?).and(Err(why));
+            let said = in_order(&asked, begun()?).and(Err(why));
+            return said.map_err(|why| in_the_run_of(kernels, kernel, why));
         }
+        met.push((kernel, left - before));
     }
-    let why = format!(
-        "{} met a limit: see the lines that begin with `not checked`. Over their statements the kernel accepted all else that was read; axioms and missing files were not looked at (the limits are --step-limit, --memory-limit and --stack-size)",
-        counted(left, "check")
-    );
+    let limits = "the limits are --step-limit, --memory-limit and --stack-size";
+    let why = match &met[..] {
+        [_] => format!(
+            "{} met a limit: see the lines that begin with `not checked`. Over their statements the kernel accepted all else that was read; axioms and missing files were not looked at ({limits})",
+            counted(left, "check")
+        ),
+        each => {
+            let by = each
+                .iter()
+                .map(|(kernel, n)| format!("{n} in the run of {}", named(kernel)));
+            let alone = match each[0] {
+                (first, 0) => format!(
+                    "; --kernel {first} asks {} alone, which met none",
+                    named(first)
+                ),
+                _ => String::new(),
+            };
+            format!(
+                "{} met a limit, {}: see the lines that begin with `not checked`, each below the line `kernel: …` of its run. Over their statements each kernel accepted all else that was read; axioms and missing files were not looked at ({limits}{alone})",
+                counted(left, "check"),
+                Vec::from_iter(by).join(" and ")
+            )
+        }
+    };
     Err((3, why))
 }
 
@@ -528,9 +617,14 @@ pub fn run(more: More) -> ! {
     }));
     let asked = asked(more).unwrap_or_else(|e| end(e));
     let most = (asked.memory.or_else(antt_meter::default_limit)).unwrap_or(u64::MAX);
-    let busy = asked.busy.clone();
+    let (busy, now) = (asked.busy.clone(), asked.now.clone());
     let over = |_| {
         let (items, met) = busy.now();
+        // (the limit is on the process, so it counts what an earlier kernel's run left with the allocator)
+        let run = match *now.lock().unwrap_or_else(|it| it.into_inner()) {
+            "" => String::new(),
+            kernel => format!(" in the run of {}", named(kernel)),
+        };
         (met.iter()).for_each(|it| _ = say(format!("not checked: {}", one_line(it))));
         let items = items.iter().map(|(s, it)| format!("`{it}` (for {s} s)"));
         let items = match Vec::from_iter(items).join(", ") {
@@ -540,12 +634,15 @@ pub fn run(more: More) -> ! {
         end((
             3,
             format!(
-                "stopped: the process holds over {} MiB; raise the limit with --process-memory SIZE{items}",
+                "stopped: the process holds over {} MiB{run}; raise the limit with --process-memory SIZE{items}",
                 most >> 20
             ),
         ))
     };
-    let bytes = (asked.stack).map_or(antt_terms::STACK_BYTES, |it| it as usize);
+    // (a stack that no size of this machine says is one that no thread gets)
+    let bytes = (asked.stack).map_or(antt_terms::STACK_BYTES, |it| {
+        usize::try_from(it).unwrap_or(usize::MAX)
+    });
     let thread = std::thread::Builder::new().stack_size(bytes);
     let ended = antt_meter::run(thread, most, over, move |_| {
         let stack = StackBudget::at_thread_entry(bytes);

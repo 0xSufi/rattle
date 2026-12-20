@@ -48,7 +48,7 @@ constants() {
     ((${!name} >= 0)) || { echo "$2: $name needs over 63 bits" >&2; exit 1; }
     printf '\nabbrev pub %s : ℕ\n%s = %d\n' "$1$name" "$1$name" "${!name}"
   done < <(sed -En 's/ as [a-z0-9]+//g; s/u32::MAX/((1<<32)-1)/; s/i32::MAX/((1<<31)-1)/; s/i64::MAX/((1<<62)-1+(1<<62))/
-    :digits; s/\b((0x)?[0-9a-f]+)_([0-9a-f])/\1\3/; t digits
+    :digits; s/\b(0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*)_([0-9a-fA-F])/\1\2/; t digits
     s/^(pub )?const ([A-Z0-9_]+): u[a-z0-9]+ = (.*);$/\2 \3/p' "$2")
 }
 

@@ -41,7 +41,8 @@ impl El<'_, '_> {
         self.tasks.kept.push(false);
         let number = self.tasks.kept.len();
         let tried = self.with_standing(cx, |it| {
-            (it.tried, it.reserve, it.in_a_try, it.lists) = (true, true, number as u32, 0)
+            (it.tried, it.reserve, it.in_a_try, it.lists) =
+                (true, true, antt_values::narrow(number), 0)
         });
         let (since, forms, trial) = (self.mark(), self.forms_lifted(), self.begin_trial());
         let mut found = self.check(tried, first, goal);

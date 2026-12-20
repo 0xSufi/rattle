@@ -6,6 +6,10 @@ mod ABlankUnderAnAxiomIsNotDetermined
 mod ABlocksDimensionLeadsAnAxiomsType
 mod AHoleBesideAnAxiomIsStillRefused
 mod AHoleInAnAxiomsTypeMakesNoAxiom
+mod AnAcceptedAxiomCallsATactic
+mod AnAcceptedAxiomLeavesAnImplicitArgumentOut
+mod AnAcceptedAxiomLeavesAnInstanceToBeLookedUp
+mod AnAcceptedAxiomUnfoldsInItsStatement
 mod AnAxiomAtACubicalSubtype
 mod AnAxiomAtALine
 mod AnAxiomDoesNotCompute

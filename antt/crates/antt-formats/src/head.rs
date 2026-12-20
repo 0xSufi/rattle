@@ -668,7 +668,9 @@ impl Stated {
                 .iter()
                 .find_map(|k| row["kind"].get(k)?.as_u64());
             let declared = match owner {
-                Some(at) => rows.get(at as usize).and_then(name),
+                Some(at) => (usize::try_from(at).ok())
+                    .and_then(|at| rows.get(at))
+                    .and_then(name),
                 None => name(row),
             }
             .ok_or("a row has no name")?;

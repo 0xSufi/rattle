@@ -12,7 +12,7 @@ changes which thread locals a function needs.
 load(":checked.bzl", "CHECKED_ATTRIBUTES", "actions_for")
 load(":limits.bzl", "limit_words")
 load(":logic.bzl", "LogicInfo", unchecked_logic = "logic")
-load(":malloc.bzl", "MALLOC_TUNING")
+load(":malloc.bzl", "compiler_environment")
 
 ProofInfo = provider(
     doc = "A proved crate.",
@@ -137,7 +137,7 @@ def _prover_action(ctx, step, logic, output, threads, arguments, inputs, other_o
         arguments = [common] + arguments,
         inputs = depset(inputs + [logic.hashes], transitive = [logic.sources]),
         outputs = [output] + other_outputs,
-        env = MALLOC_TUNING,
+        env = compiler_environment(ctx),
         execution_requirements = reserved,
         mnemonic = "Rattle" + step.title().replace("-", ""),
         progress_message = "Checking the %s of %%{label}" % step,

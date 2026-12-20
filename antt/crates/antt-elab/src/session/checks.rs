@@ -178,7 +178,7 @@ fn naming(
     let mut checked = check_path_for(path, &text, opts, wanted)?;
     (checked.group_records).pop_if(|it| it.name == "the-name-asked-for");
     let its = (checked.decls).extract_if(.., |d| d.span.start as usize > src.len());
-    let at = (text.len() - written.len() - 1) as u32;
+    let at = antt_terms::store::count32(text.len() - written.len() - 1);
     let of_the_name = |e: &ElabError| e.kind == ElabErrorKind::Scope && e.span.start >= at;
     let refused = Vec::from_iter(its.flat_map(|d| d.errors).filter(of_the_name)).pop();
     let whole = |g| whole_name(&checked.table, &checked.globals, g);
@@ -331,6 +331,7 @@ pub(super) fn of_the_root(mut all: LibraryChecked, module: &str) -> Checked {
         decls: own.decls,
         rests_on: own.rests_on,
         not_accepted: own.not_accepted,
+        filled_in: own.filled_in,
         stopped: own.stopped,
         globals: all.globals,
         table: all.table,
@@ -462,6 +463,7 @@ fn stopped_early(
         decls: Vec::new(),
         rests_on: Vec::new(),
         not_accepted: Vec::new(),
+        filled_in: Vec::new(),
         stopped: Some(stopped),
         globals: placeholder_globals(stack)?,
         table: Table::default(),
@@ -672,6 +674,7 @@ impl LibraryChecked {
         for m in self.modules.iter_mut().filter(of_it) {
             m.asked_for = false;
             m.not_accepted.clear();
+            m.filled_in.clear();
         }
     }
 
@@ -763,6 +766,10 @@ pub fn check_project_below(
                             unusable.extend(project.path_of(&m).map(|path| (path, why.words())));
                         }
                     }
+                }
+                if folder.is_some() && opts.carry.is_none() {
+                    let more = passed_on_whole(&roots, library, &mut resolve, opts.limits.stack);
+                    roots.extend(more);
                 }
                 parts.push(LibraryPart {
                     library,
@@ -882,6 +889,31 @@ fn check_library_on(
     Ok(checked)
 }
 
+/// The modules of the library `library` that the modules `roots` pass on whole, also through one another, and that are none of `roots`. A check of a folder asks for them too:
+/// no module of the folder rests on an axiom that such a module declares, but the folder hands it on, so the check lists it. (A check of the source root asks for every module.)
+fn passed_on_whole(
+    roots: &[String],
+    library: usize,
+    resolve: &mut ProjectModules,
+    stack: antt_terms::StackBudget,
+) -> Vec<String> {
+    let mut tree = tree::Tree::new(stack);
+    let mut met = std::collections::BTreeSet::from_iter(roots.iter().cloned());
+    let (mut todo, mut more) = (roots.to_vec(), Vec::new());
+    while let Some(name) = todo.pop() {
+        for it in tree.passed_on_by(&name, resolve) {
+            if !is_builtin_module(&it)
+                && resolve.module(&it).library == library
+                && met.insert(it.clone())
+            {
+                todo.push(it.clone());
+                more.push(it);
+            }
+        }
+    }
+    more
+}
+
 /// The files under a library's `src/` that are no module, each with why.
 type Unusable = Vec<(std::path::PathBuf, String)>;
 
@@ -947,6 +979,31 @@ pub fn check_modules(
     opts: CheckOptions,
 ) -> Result<LibraryChecked, SessionRefused> {
     check_modules_on(roots, resolve, opts, Road::Alone)
+}
+
+/// [`check_modules`] for a host whose own output must stay as it is. In a build that asks a second kernel (`tools/cfg/recheck.toml`) it does not end with a line on standard error
+/// that says on how many checks the two agreed: the host has those words from [`agreement`]. The lines that say where the two differ are printed all the same.
+///
+/// # Errors
+/// As for [`check_modules`].
+pub fn check_modules_for_a_host(
+    roots: &[String],
+    resolve: &mut Resolve<'_>,
+    opts: CheckOptions,
+) -> Result<LibraryChecked, SessionRefused> {
+    check_modules_untold(roots, resolve, opts, Road::Alone)
+}
+
+/// The line with which a check of modules ends in a build that asks a second kernel (`tools/cfg/recheck.toml`): on how many checks of this session the two agreed.
+/// `None` in any other build, where one kernel alone has checked.
+pub fn agreement(globals: &Globals) -> Option<String> {
+    match globals.seconded() {
+        Some([n, steps]) => Some(format!(
+            "KERNELS agree on {n} checks; the second took {steps} steps"
+        )),
+        None if cfg!(antt_recheck) => Some("KERNELS: nothing was checked twice".into()),
+        None => None,
+    }
 }
 
 /// What [`print_modules`] gives.
@@ -1063,18 +1120,23 @@ pub(super) fn check_modules_on(
     opts: CheckOptions,
     road: Road<'_>,
 ) -> Result<LibraryChecked, SessionRefused> {
+    let checked = check_modules_untold(roots, resolve, opts, road);
+    if let Some(line) = checked.as_ref().ok().and_then(|it| agreement(&it.globals)) {
+        crate::report::say(format_args!("{line}"));
+    }
+    checked
+}
+
+/// [`check_modules_on`], but that nothing is said of how far two kernels agreed ([`agreement`]).
+fn check_modules_untold(
+    roots: &[String],
+    resolve: &mut Resolve<'_>,
+    opts: CheckOptions,
+    road: Road<'_>,
+) -> Result<LibraryChecked, SessionRefused> {
     // (a text is asked for in front of the loop, at its visit, behind the loop and in a later attempt: it is read and hashed once)
     let kept = resolve.kept().map(|kept| kept.keeps_texts(true));
     let checked = in_attempts(roots, resolve, opts, road);
-    match checked.as_ref().map(|it| it.globals.seconded()) {
-        Ok(Some([n, steps])) => crate::report::say(format_args!(
-            "KERNELS agree on {n} checks; the second took {steps} steps"
-        )),
-        Ok(None) if cfg!(antt_recheck) => {
-            crate::report::say(format_args!("KERNELS: nothing was checked twice"))
-        }
-        _ => {}
-    }
     if let (Some(before), Some(kept)) = (kept, resolve.kept()) {
         kept.keeps_texts(before);
     }
@@ -2372,6 +2434,7 @@ fn check_faulted(
         resolve,
         &opts,
     );
+    hold_to_the_accepted_axioms(&mut checked, &graph, &opts);
     all_was_read(&checked.table, &graph.below)?;
     signatures_led_into(
         (&checked.resolutions, &checked.info, &checked.table),
@@ -2865,13 +2928,14 @@ pub(crate) fn check_entry_file(
     decls.sort_by_key(|d| d.span.start);
     info.sort_by_key(|i| (i.span.start, i.span.end));
     filled.sort_by_key(|f| (f.site.start, f.site.end));
-    let mut checked = Checked {
+    let checked = Checked {
         info,
         filled,
         group_records: group_reads.into_iter().map(|it| it.in_order()).collect(),
         decls,
         rests_on,
         not_accepted: Vec::new(),
+        filled_in: Vec::new(),
         stopped,
         globals,
         table,
@@ -2899,8 +2963,18 @@ pub(crate) fn check_entry_file(
         meant: None,
         sealed_as,
     };
-    checked.not_accepted = opts.axioms.lacks(checked.axioms_rested_on());
     (checked, asked)
+}
+
+/// Holds a file's check to the axioms that it accepts. The file comes after the modules that it reaches, so the row of an axiom that it rests on is its own
+/// or among their reports; or else it is in the cached file of a module that has no report, as a part that entered by need has none.
+fn hold_to_the_accepted_axioms(checked: &mut Checked, graph: &DepGraph, opts: &CheckOptions) {
+    let own = (checked.module.as_deref().unwrap_or(""), &*checked.decls);
+    let rows = || std::iter::once(own).chain(checked.modules.iter().map(|m| (&*m.name, &*m.decls)));
+    let held = (opts.axioms).lacks(checked.axioms_rested_on(), &mut |axiom| {
+        filled_in_by_its_row(axiom, rows()).or_else(|| graph.filled_in_by_its_file(axiom))
+    });
+    (checked.not_accepted, checked.filled_in) = held;
 }
 
 #[cfg(test)]

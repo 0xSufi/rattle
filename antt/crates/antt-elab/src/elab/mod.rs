@@ -2214,11 +2214,14 @@ impl Table {
         ];
         let tails =
             (d.tails.iter()).flat_map(|(con, tails)| tails.iter().map(|(at, _)| (*con, *at)));
-        let all: Vec<Derived> = (plain.into_iter())
-            .filter_map(|(definition, which)| definition.map(|_| which))
-            .chain(d.ap.keys().filter_map(|con| row(*con).map(Derived::Ap)))
-            .chain(tails.filter_map(|(con, at)| Some(Derived::Tail(row(con)?, at as u32))))
-            .collect();
+        let all: Vec<Derived> =
+            (plain.into_iter())
+                .filter_map(|(definition, which)| definition.map(|_| which))
+                .chain(d.ap.keys().filter_map(|con| row(*con).map(Derived::Ap)))
+                .chain(tails.filter_map(|(con, at)| {
+                    Some(Derived::Tail(row(con)?, u32::try_from(at).ok()?))
+                }))
+                .collect();
         Some((sort, scope.derived_for.insert(sort, all)))
     }
 

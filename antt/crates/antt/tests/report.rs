@@ -1334,12 +1334,15 @@ fn a_report_says_which_block_parameters_a_definition_uses() {
          mod _ {n m : ℕ} (w : Way n m) (k : ℕ) where\n  up : ℕ\n  up = suc n\n\n  step : Way up up → Way (suc n) (suc n)\n  step _ = more n m w\n",
     )
     .expect("write");
+    // (a cache of its own, which the warm run below needs: a run uses one only where it is named)
+    let cache = dir.join(".cache-of-this-test");
     let run = |command: &str, flags: &[&str]| {
         Command::new(common::antt_program())
             .arg(command)
             .args(flags)
             .arg("Blocks.antt")
             .current_dir(&dir)
+            .env("ANTT_CACHE_DIR", &cache)
             .output()
             .expect("antt runs")
     };

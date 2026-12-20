@@ -5,6 +5,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Elf {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Symbols
 pub mod Sections
+pub mod Frames
 pub mod Format
 pub mod BuildId
 from Prim.Native.Nat use ◌-◌
@@ -67,9 +68,9 @@ elf-write-returns-clause-format known =
     let start : known.borrow-append.new ≡ page ++ known.args.body =
       rw (known.append.ensures.bytes, known.push.ensures.value, known.new-file.ensures.value) in
     let has_start : HasAt file 0 (page ++ known.args.body) =
-      rw (known.push-2.ensures.value, known.append-3.ensures.bytes, known.append-2.ensures.bytes,
-          start)
-        (search only (HasAt-in_left, HasAt-self) depth 6) in
+      rw (known.push-2.ensures.value, known.append-4.ensures.bytes, known.append-3.ensures.bytes,
+          known.append-2.ensures.bytes, start)
+        (search only (HasAt-in_left, HasAt-self) depth 7) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
     let has_body : HasAt file 4096 known.args.body =
@@ -84,9 +85,9 @@ elf-write-returns-clause-size known =
     let start : known.borrow-append.new ≡ page ++ known.args.body =
       rw (known.append.ensures.bytes, known.push.ensures.value, known.new-file.ensures.value) in
     let has_start : HasAt file 0 (page ++ known.args.body) =
-      rw (known.push-2.ensures.value, known.append-3.ensures.bytes, known.append-2.ensures.bytes,
-          start)
-        (search only (HasAt-in_left, HasAt-self) depth 6) in
+      rw (known.push-2.ensures.value, known.append-4.ensures.bytes, known.append-3.ensures.bytes,
+          known.append-2.ensures.bytes, start)
+        (search only (HasAt-in_left, HasAt-self) depth 7) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
     let has_body : HasAt file 4096 known.args.body =
@@ -101,9 +102,9 @@ elf-write-returns-clause-loads known =
     let start : known.borrow-append.new ≡ page ++ known.args.body =
       rw (known.append.ensures.bytes, known.push.ensures.value, known.new-file.ensures.value) in
     let has_start : HasAt file 0 (page ++ known.args.body) =
-      rw (known.push-2.ensures.value, known.append-3.ensures.bytes, known.append-2.ensures.bytes,
-          start)
-        (search only (HasAt-in_left, HasAt-self) depth 6) in
+      rw (known.push-2.ensures.value, known.append-4.ensures.bytes, known.append-3.ensures.bytes,
+          known.append-2.ensures.bytes, start)
+        (search only (HasAt-in_left, HasAt-self) depth 7) in
     let has_headers =
       HasAt-trans has_start (HasAt-in_left known.first_page.ensures.headers known.args.body) in
     let has_body : HasAt file 4096 known.args.body =

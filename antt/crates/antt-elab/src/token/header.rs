@@ -438,6 +438,7 @@ fn lex_a_hosts(
         }
     };
     let src = &src[..at.end as usize];
+    super::reached(src)?;
     let mut lx = Lexer::new(src, at.start as usize, begins, &[], Guests::NONE);
     (lx.begins_behind_use, lx.a_hosts_line) = (!whole, whole);
     let mut tree = Pulled::new(&mut lx);
@@ -453,8 +454,11 @@ fn lex_a_hosts(
 /// Where the tree of a `use` line that begins at byte `from` of `src` ends, for a reader of another language around it: the end of its last token. The first token that cannot go on with
 /// the tree ends it. That token is read, unless a brace has closed the tree, and is no part of it. `from` itself, if no token there can begin a tree.
 pub(crate) fn use_tree_end(src: &str, from: usize) -> Result<usize, SyntaxError> {
-    // (nobody sees these tokens, so neither their lines nor their columns)
-    let mut lx = Lexer::new(src, from, (0, from as u32), &[], Guests::NONE);
+    super::reached(src)?;
+    // (nobody sees these tokens, so neither their lines nor their columns; `from` is a place of the text, which spans reach)
+    let from32 = u32::try_from(from)
+        .map_err(|_| SyntaxError::finds(Span::at(0), || Finding::FileTooLarge))?;
+    let mut lx = Lexer::new(src, from, (0, from32), &[], Guests::NONE);
     lx.begins_behind_use = true;
     let mut tree = Pulled::new(&mut lx);
     // (as [`crate::parse::parse_use_tree`], which takes no applied module)

@@ -338,3 +338,5 @@ These are a few of the folders here.
 | `macros` | Each dialect calling the other's macros |
 
 Each is proved, unless its `BUILD.bazel` says `proved = False`.
+
+[`../differential`](../differential/README.md) compares generated programs of this dialect under rustc and under Rattle. It is run by hand, since it needs a rustc on the host, and `bazel test //...` doesn't run it.

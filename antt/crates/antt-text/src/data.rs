@@ -31,6 +31,7 @@ use crate::{FrontError, FrontErrorKind};
 use antt_terms::data::{ConSig, DataSig, FieldSig, SortSig};
 use antt_terms::level::Level;
 use antt_terms::record::RecordSig;
+use antt_terms::store::count32;
 use antt_terms::syntax::{ConRef, Ix, SortRef, Terms, Tm, TmId};
 
 /// The kernel signature of a parsed data declaration (module documentation). Precondition: the
@@ -288,7 +289,7 @@ pub fn build_sig(
                             // a sort may occur in a boundary term only as the type of a
                             // composition (the kernel checks where): there it is the sort's
                             // constant at the declaration's own levels, as the kernel scopes faces
-                            let own: Vec<_> = (0..dc.level_params.len() as u32)
+                            let own: Vec<_> = (0..count32(dc.level_params.len()))
                                 .map(|k| {
                                     ts.level(Level::param(antt_terms::level::LevelParam(k), 0))
                                 })
@@ -356,7 +357,7 @@ pub fn build_sig(
                 name: cname.as_str().into(),
                 cref: ConRef {
                     data: next,
-                    con: cidx as u32,
+                    con: count32(cidx),
                 },
                 arity: dims.is_empty().then_some(fields.len()),
                 sort: SortRef {
@@ -443,7 +444,7 @@ fn mentions_rec(x: &str, bad: usize, fields: &[FieldSig]) -> String {
 /// indices in `depth-ns .. depth`.
 fn marker_of(i: u32, depth: usize, ns: usize) -> Option<u32> {
     let i = i as usize;
-    (i < depth && i + ns >= depth).then(|| (depth - 1 - i) as u32)
+    (i < depth && i + ns >= depth).then(|| count32(depth - 1 - i))
 }
 
 /// If `t` (in a context of `depth`) is a sort marker applied to some arguments, which sort.
@@ -493,7 +494,7 @@ fn split_target(
     }
     for (k, a) in args[..np].iter().enumerate() {
         // parameter k is level ns + k → index depth - 1 - ns - k
-        let want = (depth - 1 - ns - k) as u32;
+        let want = count32(depth - 1 - ns - k);
         if !matches!(ts.get(*a), Tm::Var(Ix(i)) if i == want) {
             return Err(format!(
                 "the sort must be applied to its parameters unchanged — argument {} varies, so it is an index: declare it after the colon (`data X (p : A) : (i : I) → Type ℓ`), not as a parameter (antt's docs/kernel/signatures.md R3: indices only, no non-uniform parameters)",
@@ -524,7 +525,7 @@ fn demark(ts: &Terms, t: TmId, depth: usize, ns: usize, sort: &dyn Fn(u32) -> Tm
 
 /// Whether any sort marker occurs free in `t` (context `depth`).
 fn mentions_marker(ts: &Terms, t: TmId, depth: usize, ns: usize) -> bool {
-    (0..ns).any(|s| occurs(ts, t, (depth - 1 - s) as u32))
+    (0..ns).any(|s| occurs(ts, t, count32(depth - 1 - s)))
 }
 
 /// A work list, not a recursion: a constructor's type is as deep as the source makes it — a flat
@@ -551,7 +552,7 @@ fn occurs(ts: &Terms, t: TmId, i: u32) -> bool {
             Tm::Pi(_, a, b) => work.extend([(a, i), (b, i + 1)]),
             Tm::Lam(_, b) => work.push((b, i + 1)),
             Tm::RecTy(fs) => {
-                work.extend((0..fs.len()).map(|k| (ts.field(fs, k).1, i + k as u32)));
+                work.extend((0..fs.len()).map(|k| (ts.field(fs, k).1, i + count32(k))));
             }
             Tm::Rec(fs) => work.extend((0..fs.len()).map(|k| (ts.field(fs, k).1, i))),
             Tm::Proj(t, _) => work.push((t, i)),
@@ -636,7 +637,7 @@ fn reindex(ts: &Terms, t: TmId, depth: usize, remap: &Remap, ndoms: usize) -> Re
             Some(remap.next + (lvl - base))
         };
         match l2 {
-            Some(l2) => Ok(ts.add(Tm::Var(Ix((dst - 1 - l2) as u32 + under)))),
+            Some(l2) => Ok(ts.add(Tm::Var(Ix(count32(dst - 1 - l2) + under)))),
             None => Err(lvl),
         }
     })

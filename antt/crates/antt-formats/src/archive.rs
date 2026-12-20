@@ -73,7 +73,7 @@ pub fn places(
             number.extend(byte);
         }
         let (bytes, pos) = (&number[..], 0);
-        let n = Reader { bytes, pos }.uint().map_err(damaged)? as usize;
+        let n = Reader { bytes, pos }.size().map_err(damaged)?;
         let from = at + number.len();
         at = from.saturating_add(most.map_or(0, |_| n));
         if at > length - 32 {
@@ -81,7 +81,9 @@ pub fn places(
         }
         let mut read = vec![0; n.min(most.unwrap_or(0))];
         file.read_exact(&mut read).map_err(damaged)?;
-        (file.seek_relative((at - from - read.len()) as i64)).map_err(damaged)?;
+        // (as far as `at`, which lies in the file)
+        let on = i64::try_from(at - from - read.len()).map_err(damaged)?;
+        file.seek_relative(on).map_err(damaged)?;
         Ok((n, read, from..at))
     };
     let (text, all) = (|it| String::from_utf8(it).map_err(damaged), Some(length));

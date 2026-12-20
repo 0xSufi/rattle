@@ -158,6 +158,7 @@ wire!(
         TacticChoseData,
         TacticIdleEntry,
         CasesNotChecked,
+        AxiomStatementFilledIn,
     }
 );
 wire!(struct UnfoldingHelp {

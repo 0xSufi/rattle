@@ -16,6 +16,9 @@ file-SYMTAB = 13
 abbrev pub file-STRTAB : ℕ
 file-STRTAB = 14
 
+abbrev pub frames-FRAMES : ℕ
+frames-FRAMES = 15
+
 abbrev pub relink-ITEMS : ℕ
 relink-ITEMS = 12
 

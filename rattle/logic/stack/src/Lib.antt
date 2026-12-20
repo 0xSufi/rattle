@@ -1,0 +1,8 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Bounds on the stack, for a table of frame sizes. `docs/STACK_BOUNDS.md` says what they show.
+
+pub mod Ledger
+pub mod Fits
+pub mod Proofs

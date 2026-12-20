@@ -31,7 +31,8 @@ pub fn merge(
     // Each of the program's sections has its new index here, or 0 if it is left out.
     let (mut indices, mut added) = (Vec::new(), Vec::new());
     for section in &program.sections {
-        if section.kind != elf::SHT_PROGBITS && section.kind != elf::SHT_NOBITS {
+        let has_contents = section.kind == elf::SHT_PROGBITS || section.kind == elf::SHT_NOBITS;
+        if !has_contents || section.flags & elf::SHF_ALLOC == 0 {
             indices.push(0);
             continue;
         }

@@ -1,0 +1,21 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+use Rattle.readings.crate.needs as needs
+from Prim.Native.Nat use ◌/◌
+from native.Bool use leb
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub one_per_ten-returns-then-not-in_order {𝓁} : needs.one_per_ten-returns-then-not-in_order-goal {𝓁}
+one_per_ten-returns-then-not-in_order known =
+    grind (known.is_sorted_by-in_order.ensures.value
+      (λ x y. leb (x / 10) (y / 10)) λ _ _ _ _ _ gives. gives.lower)
+
+pub one_per_ten-returns {𝓁} : needs.one_per_ten-returns-goal {𝓁}
+one_per_ten-returns known =
+    grind (
+      known.is_sorted_by-in_order.ensures.value
+        (λ x y. leb (x / 10) (y / 10)) (λ _ _ _ _ _ gives. gives.lower),
+      known.dedup_by_key.ensures.value (λ x. x / 10) (λ _ _ _ _ _ gives. gives.lower))

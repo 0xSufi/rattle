@@ -20,6 +20,7 @@ use crate::error::Error;
 use crate::level::Level;
 use crate::published::View;
 use crate::store::FixedState;
+use crate::store::count32;
 use crate::syntax::{Fields, Name, RecordId, Terms, Tm, TmId};
 use crate::value::Store;
 use std::collections::HashSet;
@@ -191,7 +192,7 @@ pub(crate) fn derive(ts: &Terms, id: RecordId, sig: &RecordSig) -> RecordDecl {
             .iter()
             .map(|s| Arc::from(s.as_str()))
             .collect(),
-        level_params: sig.level_names.len() as u32,
+        level_params: count32(sig.level_names.len()),
         level: sig.level.clone(),
         params: ts.fields(&params),
         fields: ts.fields(&fields),

@@ -1,6 +1,6 @@
 # Rechecking a verdict
 
-A verdict is normally checked by the compiler's own binary. `recheck.sh` checks it again with only AnTT, and then has the small backend compile the MIR that was proved. So the executable meets its claim even if the compiler that made the proofs was wrong. If you don't trust the proofs' author, or the compiler that made their caches, set `KERNEL=both`. A hostile compiler also must not be able to change this tree or AnTT, so run it in a sandbox, or recheck in a fresh checkout that is given only its caches.
+A verdict is normally checked by the compiler's own binary. `recheck.sh` checks it again with only AnTT, and then has the small backend compile the MIR that was proved. So the executable meets its claim even if the compiler that made the proofs was wrong. A hostile compiler also must not be able to change this tree or AnTT, so run it in a sandbox, or recheck in a fresh checkout that is given only its caches.
 
 1. AnTT checks the claim, from `claims/` and the crates' `specs/`.
 2. The verdict's MIR is written out as modules, with search trees for the backend.
@@ -12,7 +12,7 @@ With `MIR` and `LISTING` set, step 2 takes the modules from a file of MIR. That 
 
 The proof has to be for the compiler's default type depth, unless `MAX_TYPE_DEPTH` names another.
 
-Set `KERNEL=both` for a release too. By default only the kernel that AnTT itself uses runs, so proofs or caches that were crafted against a fault in it could pass. `both` adds AnTT's proved kernel, whose theorem doesn't cover sealing.
+Step 4 asks both of AnTT's kernels: the one that AnTT itself uses, and then its proved kernel, whose theorem doesn't cover sealing. `KERNEL=new` asks the first alone. That is faster, but proofs or caches that were crafted against a fault in that kernel could pass, so don't use it for a release, or if you don't trust the proofs' author or the compiler that made their caches. If the proved kernel meets a limit that the other doesn't, `antt-core` ends with status 3 and says so, and nothing has passed.
 
 ## From source to a proved compiler
 
@@ -25,7 +25,7 @@ MIR=$PWD/build/verified.mir LISTING=$PWD/build/listing RUN_UNDER= \
   bootstrap/recheck/recheck.sh verified build/verified $(bootstrap/recheck/caches.sh compiler/cli/verified)
 ```
 
-Each step has passed, but with other scripts in place of Bazel and `listing.sh`. These commands use no sandbox. To rule out a hostile stage, set `KERNEL=both`, set `RUN_UNDER` to a sandbox for steps 1, 4 and 5, and run step 2 in one. It has to end all of a step's processes before it returns. Even so, Cargo runs outside the sandbox on two files that stage 1 writes, `antt.shims` and `rattle.imports`. So a hostile stage 1 can have the compiler's binary include any file that you can read.
+Each step has passed, but with other scripts in place of Bazel and `listing.sh`. These commands use no sandbox. To rule out a hostile stage, leave `KERNEL` unset, set `RUN_UNDER` to a sandbox for steps 1, 4 and 5, and run step 2 in one. It has to end all of a step's processes before it returns. Even so, Cargo runs outside the sandbox on two files that stage 1 writes, `antt.shims` and `rattle.imports`. So a hostile stage 1 can have the compiler's binary include any file that you can read.
 
 | Step | What it gives | What it trusts, besides the list below |
 |---|---|---|
@@ -37,7 +37,7 @@ Each step has passed, but with other scripts in place of Bazel and `listing.sh`.
 
 So `verified`'s source is proved, with all three backends, and `build/verified` meets its claim, with no more trust than that in a binary that they built. **That doesn't cover stages 2 to 5.** They are compiled a crate at a time and linked with an image, by code that has no theorem. `rattle` also links AnTT as foreign code.
 
-Step 3 takes as long as stage 1. The last step takes about 35 minutes on 16 cores, and 33 GB. With `KERNEL=both` it needs about 41 GB.
+Step 3 takes as long as stage 1. With `KERNEL=new` the last step takes about 35 minutes on 16 cores, and 33 GB. With both kernels, the default, it needs about 41 GB and more time, since the proved kernel checks everything again.
 
 ## What is trusted
 

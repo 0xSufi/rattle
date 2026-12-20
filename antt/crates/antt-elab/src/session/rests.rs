@@ -48,6 +48,36 @@ impl ListedAxiom {
     }
 }
 
+/// A part of an axiom's statement that its text leaves to antt ([`DeclReport::filled_in`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilledPart {
+    pub what: crate::report::FilledIn,
+    /// where the first part of that kind stands: a place in the report of the module that declares the axiom ([`ModuleReport::placed`])
+    pub at: Span,
+}
+
+/// An axiom that a check names and still does not accept ([`ModuleReport::filled_in`]): its statement has parts that antt filled in, or the run cannot tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilledAxiom {
+    pub axiom: RestedOn,
+    /// One for each kind of part that the statement has. None where the run has no row of the axiom's declaration, in a report or in the cached file of
+    /// its module: then the axiom is refused as one that may have such a part.
+    pub parts: Vec<FilledPart>,
+}
+
+/// What a run knows of the statement of the axiom `axiom` by the row of its declaration among `rows`, the declarations of each module by the
+/// module's name: the parts that its text leaves to antt. `None`: no row of the axiom is among them.
+pub(super) fn filled_in_by_its_row<'m>(
+    axiom: &RestedOn,
+    mut rows: impl Iterator<Item = (&'m str, &'m [DeclReport])>,
+) -> Option<Vec<FilledPart>> {
+    rows.find_map(|(module, decls)| {
+        let declares = |d: &&DeclReport| d.status == Status::Axiom && d.name == axiom.name;
+        (module == axiom.module).then(|| decls.iter().find(declares))?
+    })
+    .map(DeclReport::filled_in)
+}
+
 /// The axioms that `modules` declare and those that they rest on ([`ModuleReport::rests_on`]), sorted, each once: what
 /// all that these modules prove holds relative to. An axiom of a module that they import and make no use of is not among them.
 pub fn axioms_rested_on<'m>(modules: impl IntoIterator<Item = &'m ModuleReport>) -> Vec<RestedOn> {

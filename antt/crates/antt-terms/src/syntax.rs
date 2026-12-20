@@ -1094,7 +1094,7 @@ impl Drop for Turn<'_> {
 #[inline(always)]
 fn written<T: Copy>(w: &Writer<T>, k: usize, what: &str) -> T {
     if k >= w.used() {
-        no_such_final(what, k as u32, w.used())
+        no_such_final(what, k, w.used())
     }
     w.get(k)
 }
@@ -1103,7 +1103,7 @@ fn written<T: Copy>(w: &Writer<T>, k: usize, what: &str) -> T {
 #[inline(always)]
 fn seen<T: Copy>(r: &Reader<T>, k: usize, what: &str) -> T {
     if !r.covers(k + 1) {
-        no_such_final(what, k as u32, r.len())
+        no_such_final(what, k, r.len())
     }
     r.get(k)
 }
@@ -1113,7 +1113,7 @@ fn seen<T: Copy>(r: &Reader<T>, k: usize, what: &str) -> T {
 /// where it starts and how long it is, and `k` one of the entries it spans.)
 #[cold]
 #[inline(never)]
-fn no_such_final(what: &str, k: u32, len: usize) -> ! {
+fn no_such_final(what: &str, k: usize, len: usize) -> ! {
     panic!(
         "a handle names entry {k} of the session's final table of {what}s, of which this arena sees \
          {len}: either no arena of this session has issued that handle, or this is a task's arena \
@@ -1225,6 +1225,33 @@ fn pushed(r: Result<usize, antt_appendvec::Full>, table: ArenaTable, cap: &Arena
     u32::try_from(place(r, table, cap)).unwrap_or_else(|_| arena_full())
 }
 
+/// The length of a run, of a name or of a level's atoms, as its handle keeps it. One that 32 bits cannot say raises the arena's refusal,
+/// before anything is written: cut to its low bits it would be a shorter run, and a term would read another list.
+#[inline]
+fn run_len(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or_else(|_| arena_full())
+}
+
+/// How many entries of a final table an arena sees, as a handle counts them.
+#[inline(always)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a final table holds fewer than SCRATCH = 2³⁰ entries: SharedTerms::reserve refuses a larger capacity, and a push past it"
+)]
+fn finals(len: usize) -> u32 {
+    len as u32
+}
+
+/// The place `i` within a run, where the caller has held `i` below the run's length, which is a `u32`.
+#[inline(always)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "every caller has tested i < run.len() just before, and a run's length is a u32"
+)]
+fn within(i: usize) -> u32 {
+    i as u32
+}
+
 fn place(r: Result<usize, antt_appendvec::Full>, table: ArenaTable, cap: &ArenaCapacity) -> usize {
     match r {
         Ok(i) => i,
@@ -1250,7 +1277,7 @@ impl ScratchRegion<'_> {
         self.ts.region.set(Region::Sealed);
         // (what other hands have written since this one last closed a block is no part of its next)
         if matches!(self.ts.backing, Backing::Hand(..)) {
-            self.ts.tail_base.set(self.ts.final_len() as u32);
+            self.ts.tail_base.set(finals(self.ts.final_len()));
         }
     }
 }
@@ -1284,6 +1311,10 @@ fn level_atoms(l: &Level) -> crate::inline_buf::InlineBuf<u64, 3> {
 /// The level whose payload atoms are `atoms` (written by [`level_atoms`]: a normal form).
 fn level_of_atoms(atoms: &[u64]) -> Level {
     let pairs = atoms[1..].as_chunks::<2>().0.iter();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "`level_atoms` wrote each parameter from its u32"
+    )]
     let summands = pairs.map(|&[a, k]| (crate::level::LevelParam(a as u32), k));
     Level::from_normal_summands(atoms[0], summands)
 }
@@ -1747,7 +1778,7 @@ impl Terms {
         let scratch = self.adds_to_scratch();
         // (a final node names final things only. A scratch node names whatever this arena holds, all
         // of it issued before the node is)
-        let finals = self.final_len() as u32;
+        let finals = finals(self.final_len());
         let tm_ok = |id: TmId| self.run_entry_ok(id, scratch, finals);
         let runs = (
             |it| self.args_ok(it, scratch),
@@ -1864,7 +1895,7 @@ impl Terms {
 
     pub fn draft_args(&self, to: &mut Draft, ts: &[TmId]) -> Args {
         assert!(ts.iter().copied().all(self.in_draft(to)), "{DRAFTED}");
-        let (start, len) = (Draft::handle(to.args.len()), ts.len() as u32);
+        let (start, len) = (Draft::handle(to.args.len()), run_len(ts.len()));
         to.args.extend(ts);
         Args { start, len }
     }
@@ -1875,7 +1906,7 @@ impl Terms {
             fs.iter().all(|&(f, t)| self.name_ok(f) && held(t)),
             "{DRAFTED}"
         );
-        let (start, len) = (Draft::handle(to.fields.len()), fs.len() as u32);
+        let (start, len) = (Draft::handle(to.fields.len()), run_len(fs.len()));
         to.fields.extend(fs);
         Fields { start, len }
     }
@@ -1913,7 +1944,7 @@ impl Terms {
     pub fn write_draft(&self, it: &mut Draft) -> Written {
         assert!(!self.adds_to_scratch() && self.owns(it), "{DRAFTED}");
         self.write(|w| {
-            let at = Written([w.nodes.used(), w.args.used(), w.fields.used()].map(|n| n as u32));
+            let at = Written([w.nodes.used(), w.args.used(), w.fields.used()].map(finals));
             it.args.iter_mut().for_each(|t| *t = at.tm(*t));
             it.fields.iter_mut().for_each(|f| f.1 = at.tm(f.1));
             let runs = (|r| at.args(r), |r| at.fields(r), |r| r);
@@ -2065,7 +2096,7 @@ impl Terms {
         // tables do, so it has nothing to ask.
         let is_it = |id| self.shared_atoms(LevelId(id)) == &*atoms;
         if self.held().is_none()
-            && let Some(id) = (self.shared.level_ix).find(h, self.levels_len() as u32, is_it)
+            && let Some(id) = (self.shared.level_ix).find(h, finals(self.levels_len()), is_it)
         {
             self.scratch.level_ids.borrow_mut().insert(l, LevelId(id));
             return LevelId(id);
@@ -2084,7 +2115,7 @@ impl Terms {
                 let id = pushed(
                     w.levels.push(Span32 {
                         off,
-                        len: atoms.len() as u32,
+                        len: run_len(atoms.len()),
                     }),
                     ArenaTable::Levels,
                     &self.shared.cap,
@@ -2119,12 +2150,12 @@ impl Terms {
                 let w = w.borrow();
                 match w.level_values.get(id.0 as usize) {
                     Some(l) => f(l),
-                    None => no_such_final("level", id.0, w.level_values.len()),
+                    None => no_such_final("level", id.0 as usize, w.level_values.len()),
                 }
             }
             _ => {
                 if !self.readers.levels.covers(id.0 as usize + 1) {
-                    no_such_final("level", id.0, self.readers.levels.len())
+                    no_such_final("level", id.0 as usize, self.readers.levels.len())
                 }
                 f(&level_of_atoms(self.shared_atoms(id)))
             }
@@ -2146,7 +2177,7 @@ impl Terms {
             |id| self.shared_lit_is(LitId(id), &l),
             self.held().is_none(),
         );
-        let find = || (self.shared.lit_ix).find(h, self.lits_len() as u32, is_it);
+        let find = || (self.shared.lit_ix).find(h, finals(self.lits_len()), is_it);
         if let Some(id) = find() {
             return (LitId(id), false);
         }
@@ -2199,12 +2230,12 @@ impl Terms {
                 let w = w.borrow();
                 match w.lit_values.get(id.0 as usize) {
                     Some(l) => f(l),
-                    None => no_such_final("literal", id.0, w.lit_values.len()),
+                    None => no_such_final("literal", id.0 as usize, w.lit_values.len()),
                 }
             }
             _ => {
                 if !self.readers.lits.covers(id.0 as usize + 1) {
-                    no_such_final("literal", id.0, self.readers.lits.len())
+                    no_such_final("literal", id.0 as usize, self.readers.lits.len())
                 }
                 let (ext, bytes) = self.shared_lit(id);
                 let bytes = bytes.into();
@@ -2223,7 +2254,7 @@ impl Terms {
     pub fn name(&self, s: &str) -> Name {
         let h = hash_of(s);
         let (is_it, in_turn) = (|id| self.shared_name_is(Name(id), s), self.held().is_none());
-        let find = || (self.shared.name_ix).find(h, self.names_len() as u32, is_it);
+        let find = || (self.shared.name_ix).find(h, finals(self.names_len()), is_it);
         if let Some(id) = find() {
             return Name(id);
         }
@@ -2240,7 +2271,7 @@ impl Terms {
                 let id = pushed(
                     w.names.push(Span32 {
                         off,
-                        len: s.len() as u32,
+                        len: run_len(s.len()),
                     }),
                     ArenaTable::Names,
                     &self.shared.cap,
@@ -2269,7 +2300,7 @@ impl Terms {
                 .unwrap_or_else(|| no_such_scratch("name", n.0));
         }
         if n.0 as usize >= self.names_len() {
-            no_such_final("name", n.0, self.names_len())
+            no_such_final("name", n.0 as usize, self.names_len())
         }
         self.shared_name(n)
     }
@@ -2277,7 +2308,8 @@ impl Terms {
     /// Interns a field list (a record telescope or a literal's fields). Every `TmId` in it must
     /// already exist, as for [`Terms::add`].
     pub fn fields(&self, fs: &[(Name, TmId)]) -> Fields {
-        let (scratch, finals) = (self.adds_to_scratch(), self.final_len() as u32);
+        let len = run_len(fs.len());
+        let (scratch, finals) = (self.adds_to_scratch(), finals(self.final_len()));
         assert!(
             (fs.iter()).all(|&(f, t)| self.name_ok(f) && self.run_entry_ok(t, scratch, finals)),
             "Terms::fields: a field refers to a handle that names nothing in this arena (or, in a \
@@ -2294,10 +2326,7 @@ impl Terms {
                 &self.shared.cap,
             )
         };
-        Fields {
-            start,
-            len: fs.len() as u32,
-        }
+        Fields { start, len }
     }
 
     /// The `i`-th `(name, term)` of a field list. (A run lies wholly in the final table or wholly
@@ -2306,7 +2335,7 @@ impl Terms {
     pub fn field(&self, fs: Fields, i: usize) -> (Name, TmId) {
         assert!(i < fs.len());
         if fs.start >= SCRATCH {
-            return (self.scratch.fields.get(fs.start + i as u32))
+            return (self.scratch.fields.get(fs.start + within(i)))
                 .unwrap_or_else(|| no_such_scratch("field list", fs.start));
         }
         let k = fs.start as usize + i;
@@ -2318,6 +2347,7 @@ impl Terms {
 
     /// Interns a level-argument list `{ℓ̄}`.
     pub fn level_args(&self, ls: &[LevelId]) -> LevelArgs {
+        let len = run_len(ls.len());
         assert!(
             ls.iter().all(|&l| self.level_ok(l)),
             "Terms::level_args: a level this arena has not issued"
@@ -2334,10 +2364,7 @@ impl Terms {
                 &self.shared.cap,
             )
         };
-        LevelArgs {
-            start,
-            len: ls.len() as u32,
-        }
+        LevelArgs { start, len }
     }
 
     /// [`Terms::level_args`], which outside a scratch region gives the run again that it gave for the same levels.
@@ -2358,7 +2385,7 @@ impl Terms {
     pub fn level_arg_id(&self, ls: LevelArgs, i: usize) -> LevelId {
         assert!(i < ls.len());
         if ls.start >= SCRATCH {
-            return (self.scratch.level_args.get(ls.start + i as u32))
+            return (self.scratch.level_args.get(ls.start + within(i)))
                 .unwrap_or_else(|| no_such_scratch("level-argument list", ls.start));
         }
         let k = ls.start as usize + i;
@@ -2376,7 +2403,8 @@ impl Terms {
 
     /// Interns an argument list (a constructor's fields). Every `TmId` must already exist.
     pub fn args(&self, ts: &[TmId]) -> Args {
-        let (scratch, finals) = (self.adds_to_scratch(), self.final_len() as u32);
+        let len = run_len(ts.len());
+        let (scratch, finals) = (self.adds_to_scratch(), finals(self.final_len()));
         assert!(
             ts.iter().all(|&t| self.run_entry_ok(t, scratch, finals)),
             "Terms::args: an argument refers to a handle that names nothing in this arena (or, in a \
@@ -2393,10 +2421,7 @@ impl Terms {
                 &self.shared.cap,
             )
         };
-        Args {
-            start,
-            len: ts.len() as u32,
-        }
+        Args { start, len }
     }
 
     /// The whole argument list.
@@ -2407,7 +2432,7 @@ impl Terms {
         }
         let (lo, hi) = (a.start as usize, a.start as usize + a.len());
         if hi > self.args_len() {
-            no_such_final("argument", hi as u32 - 1, self.args_len())
+            no_such_final("argument", hi - 1, self.args_len())
         }
         match &self.backing {
             Backing::Driver(w) => w.borrow().args.slice(lo, hi).to_vec(),
@@ -2420,7 +2445,7 @@ impl Terms {
     pub fn arg(&self, a: Args, i: usize) -> TmId {
         assert!(i < a.len());
         if a.start >= SCRATCH {
-            return (self.scratch.args.get(a.start + i as u32))
+            return (self.scratch.args.get(a.start + within(i)))
                 .unwrap_or_else(|| no_such_scratch("argument list", a.start));
         }
         let k = a.start as usize + i;
@@ -2881,7 +2906,7 @@ impl Terms {
         if let Some(r) = roots.iter().find(|r| r.0 >= SCRATCH) {
             scratch_root(*r)
         }
-        let (start, end) = (self.tail_base.get(), self.final_len() as u32);
+        let (start, end) = (self.tail_base.get(), finals(self.final_len()));
         self.tail_base.set(end);
         Block { start, end }
     }
@@ -2916,7 +2941,8 @@ impl Terms {
             Tm::Pi(_, a, b) => work.extend([(a, under), (b, raised(under, 1))]),
             Tm::Lam(_, b) => work.push((b, raised(under, 1))),
             Tm::RecTy(fs) => {
-                work.extend((0..fs.len()).map(|k| (self.field(fs, k).1, raised(under, k as u32))));
+                // (`k` is below the run's length)
+                work.extend((0..fs.len()).map(|k| (self.field(fs, k).1, raised(under, within(k)))));
             }
             Tm::Rec(fs) => work.extend((0..fs.len()).map(|k| (self.field(fs, k).1, under))),
             Tm::Proj(u, _) => work.push((u, under)),
@@ -4361,6 +4387,24 @@ mod tests {
             [large.nodes / 2, large.nodes, large.nodes / 2 * 3].map(room),
             [1 << 27, 1 << 33, 3 << 32]
         );
+    }
+
+    /// The length that a handle keeps of a run, of a name or of a level's atoms (`run_len`).
+    #[test]
+    fn a_run_as_long_as_32_bits_say_is_kept_whole_and_a_longer_one_is_the_arenas_refusal_and_never_a_shorter_run()
+     {
+        use crate::store::{Resource, catch_resource_limit};
+        for len in [0, 1, 70_000, u32::MAX as usize] {
+            assert_eq!(run_len(len) as usize, len);
+        }
+        // (2³² + 3 cut to 32 bits is a run of 3: a term would read another list)
+        for len in [u32::MAX as usize + 1, (1 << 32) + 3, usize::MAX] {
+            let e = catch_resource_limit(|| run_len(len)).expect_err("a run was cut to 32 bits");
+            assert_eq!(
+                (e.resource, e.limit),
+                (Resource::TermArena(ArenaFull::IdSpace), u64::from(u32::MAX))
+            );
+        }
     }
 
     /// A refused commit and the id space have their own words and name no table.

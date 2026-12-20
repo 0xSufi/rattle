@@ -1303,6 +1303,7 @@ impl Front {
             .flat_map(|(s, source)| source.standing.iter().map(move |&k| (s, k)))
             .collect();
         modules.reserve(standing.len());
+        let made_by_the_loop = modules.len();
         // (by each record's numbers: the place in `standing` of the last line that imports the module)
         let mut met: Vec<Vec<usize>> = (self.sources.iter())
             .map(|s| vec![usize::MAX; s.record.names()])
@@ -1339,7 +1340,6 @@ impl Front {
             }
             report.file = FileId(next_file);
             next_file += 1;
-            report.hold_to(&opts.axioms);
             if cache_debug {
                 let why = match s == 0 && self.above.held.contains_key(&k) {
                     true => "nothing that it read has changed",
@@ -1353,6 +1353,16 @@ impl Front {
             of_them.names.push(name);
             modules.push(report);
             stood.push((s, k));
+        }
+        // (Held to the accepted axioms once all the reports are there: a module that stands may rest on an axiom that another declares, and whether that one is
+        // accepted goes by the row of its declaration, which the report of its module has. That module's report may be the loop's, or stand before this one or after it.)
+        for at in made_by_the_loop..modules.len() {
+            let (before, rest) = modules.split_at_mut(at);
+            let (report, after) = rest.split_first_mut().expect("`at` is within");
+            let rows = || (before.iter().chain(&*after)).map(|m| (&*m.name, &*m.decls));
+            report.hold_to(&opts.axioms, &mut |axiom| {
+                filled_in_by_its_row(axiom, rows()).or_else(|| graph.filled_in_by_its_file(axiom))
+            });
         }
         let mut together: Vec<String> = (modules.iter())
             .filter(|m| graph.over_parts && m.origin.taken_from_its_file().is_some())

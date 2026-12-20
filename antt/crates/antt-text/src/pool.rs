@@ -56,6 +56,7 @@
 //! the calling thread, lowest ready first: the sequential checker again. The verdicts either way are
 //! `run`'s, for `run`'s reason — only who checks an item, and when, differs.
 
+use antt_bytes::bytes::place;
 use antt_terms::StackBudget;
 use antt_terms::globals::{Checking, ItemRef, PreparedItem, TaskCost, Worker};
 
@@ -849,7 +850,7 @@ impl Load {
                 if self.ready.is_empty() {
                     return None;
                 }
-                let k = (xorshift(&mut self.rng) % self.ready.len() as u64) as usize;
+                let k = place(xorshift(&mut self.rng) % self.ready.len() as u64);
                 let i = *self.ready.iter().nth(k).expect("in range");
                 self.ready.remove(&i);
                 i
@@ -883,6 +884,8 @@ impl Load {
             "a thread still holds the load's Checking after the load is over (a handle is held \
              only with an item in hand or under the lock, and every taken item was reported)",
         );
+        // (for a line of the statistics: more than 64 bits say is shown as the most that they say)
+        let shown = |micros: u128| u64::try_from(micros).unwrap_or(u64::MAX);
         let micros_of = |c: &Checked| match c {
             Checked::Admitted { micros, .. } | Checked::Rejected { micros, .. } => *micros,
             Checked::Panicked(_) | Checked::NotChecked => 0,
@@ -900,8 +903,8 @@ impl Load {
             started,
             available,
             wall: self.began.elapsed(),
-            checking: Duration::from_micros(self.results.iter().map(|c| micros_of(c) as u64).sum()),
-            critical_path: Duration::from_micros(longest.into_iter().max().unwrap_or(0) as u64),
+            checking: Duration::from_micros(shown(self.results.iter().map(micros_of).sum())),
+            critical_path: Duration::from_micros(shown(longest.into_iter().max().unwrap_or(0))),
         };
         (checking, self.results, stats)
     }
